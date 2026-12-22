@@ -2,14 +2,13 @@ export interface UserAccount {
   id: string;
   name: string;
   email: string;
-  phone: string;
+  phone?: string;
   password: string;
   createdAt: string;
 }
 
 const USERS_STORAGE_KEY = 'emotia_registered_users_v1';
 const CURRENT_USER_KEY = 'emotia_current_session_v1';
-const OTP_STORE_KEY = 'emotia_temp_otps_v1';
 
 // Pre-seeded default user
 const DEFAULT_USER: UserAccount = {
@@ -41,20 +40,26 @@ export const authService = {
     return [DEFAULT_USER];
   },
 
-  // Save new user
-  registerUser(details: { name: string; email: string; phone: string; password: string }): UserAccount {
+  // Save new user (email & password)
+  registerUser(details: { name?: string; email: string; phone?: string; password: string }): UserAccount {
     const users = this.getRegisteredUsers();
+    const cleanEmail = details.email.trim().toLowerCase();
+    const fallbackName = cleanEmail.split('@')[0] || 'User';
     const newUser: UserAccount = {
       id: `usr_${Date.now()}`,
-      name: details.name.trim(),
-      email: details.email.trim().toLowerCase(),
-      phone: details.phone.trim(),
+      name: details.name?.trim() || fallbackName,
+      email: cleanEmail,
+      phone: details.phone?.trim() || '',
       password: details.password,
       createdAt: new Date().toISOString(),
     };
 
-    const updated = [...users.filter((u) => u.email !== newUser.email), newUser];
-    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(updated));
+    const updated = [...users.filter((u) => u.email.toLowerCase() !== cleanEmail), newUser];
+    try {
+      localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(updated));
+    } catch {
+      // ignore storage errors
+    }
     this.setCurrentUser(newUser);
     return newUser;
   },
@@ -93,64 +98,48 @@ export const authService = {
   },
 
   setCurrentUser(user: UserAccount | null): void {
-    if (!user) {
-      localStorage.removeItem(CURRENT_USER_KEY);
-    } else {
-      localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(user));
+    try {
+      if (!user) {
+        localStorage.removeItem(CURRENT_USER_KEY);
+      } else {
+        localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(user));
+      }
+    } catch {
+      // ignore storage errors
     }
   },
 
   logoutUser(): void {
-    localStorage.removeItem(CURRENT_USER_KEY);
-  },
-
-  // Generate simulated 6-digit OTP
-  generateOtp(identifier: string): string {
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
     try {
-      const otps = JSON.parse(localStorage.getItem(OTP_STORE_KEY) || '{}');
-      otps[identifier.trim().toLowerCase()] = {
-        code: otp,
-        expiresAt: Date.now() + 5 * 60 * 1000, // 5 min
-      };
-      localStorage.setItem(OTP_STORE_KEY, JSON.stringify(otps));
+      localStorage.removeItem(CURRENT_USER_KEY);
     } catch {
-      // ignore
-    }
-    return otp;
-  },
-
-  // Verify OTP
-  verifyOtp(identifier: string, enteredOtp: string): boolean {
-    try {
-      const otps = JSON.parse(localStorage.getItem(OTP_STORE_KEY) || '{}');
-      const record = otps[identifier.trim().toLowerCase()];
-      if (!record) return false;
-      if (Date.now() > record.expiresAt) return false;
-      return record.code.trim() === enteredOtp.trim();
-    } catch {
-      return false;
+      // ignore storage errors
     }
   },
 
   // Reset password
   resetPassword(email: string, newPassword: string): { success: boolean; message: string } {
     const users = this.getRegisteredUsers();
-    const userIndex = users.findIndex((u) => u.email.toLowerCase() === email.trim().toLowerCase());
+    const normalizedEmail = email.trim().toLowerCase();
+    const userIndex = users.findIndex((u) => u.email.toLowerCase() === normalizedEmail);
     if (userIndex === -1) {
       return { success: false, message: 'No registered user found with this email address.' };
     }
 
     users[userIndex].password = newPassword;
-    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(users));
+    try {
+      localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(users));
+    } catch {
+      // ignore storage errors
+    }
 
     // Update current session if matching
     const current = this.getCurrentUser();
-    if (current && current.email.trim().toLowerCase() === email.trim().toLowerCase()) {
+    if (current && current.email.trim().toLowerCase() === normalizedEmail) {
       current.password = newPassword;
       this.setCurrentUser(current);
     }
 
-    return { success: true, message: 'Password updated successfully! You can now log in.' };
+    return { success: true, message: 'Password updated successfully! You can now sign in.' };
   },
 };

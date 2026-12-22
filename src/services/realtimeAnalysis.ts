@@ -5,140 +5,561 @@ import { EMOTION_CONFIG } from '../utils/emotionColors';
 // Emotion keyword lexicon supporting English and Hindi/Hinglish
 const EMOTION_LEXICON: Record<EmotionType, string[]> = {
   happy: [
-    'happy', 'smile', 'smiling', 'great', 'awesome', 'good', 'love', 'glad',
-    'excited', 'joy', 'joyful', 'wonderful', 'best', 'fantastic', 'laugh',
-    'khush', 'khushi', 'badhiya', 'acha', 'mast', 'shandar', 'sukoon', 'muskaan',
-    'cheerful', 'delighted', 'pleased', 'positive'
+    'happy', 'happiness', 'smile', 'smiling', 'smiled', 'great', 'awesome', 'good',
+    'love', 'loved', 'loving', 'glad', 'excited', 'exciting', 'excitement', 'joy',
+    'joyful', 'wonderful', 'best', 'fantastic', 'amazing', 'laugh', 'laughing',
+    'laughed', 'cheerful', 'delighted', 'pleased', 'positive', 'grateful', 'thankful',
+    'proud', 'blessed', 'fun', 'enjoy', 'enjoyed', 'enjoying', 'yay', 'brilliant',
+    'sweet', 'nice', 'lovely', 'superb', 'thrilled', 'ecstatic', 'content', 'hopeful',
+    'khush', 'khushi', 'badhiya', 'acha', 'achha', 'mast', 'shandar', 'sukoon', 'muskaan',
+    'maza', 'pyar', 'pyaar',
   ],
   sad: [
-    'sad', 'unhappy', 'cry', 'crying', 'down', 'depressed', 'grief', 'sorrow',
-    'miss', 'lonely', 'bad', 'hurt', 'pain', 'broken', 'lost', 'tears',
-    'udaas', 'dukh', 'dard', 'rona', 'chinta', 'afsos', 'tanha', 'pareshan',
-    'melancholy', 'regret', 'gloomy'
+    'sad', 'sadness', 'unhappy', 'cry', 'crying', 'cried', 'down', 'depressed',
+    'depression', 'grief', 'sorrow', 'miss', 'missing', 'missed', 'lonely', 'alone',
+    'bad', 'hurt', 'hurting', 'pain', 'painful', 'broken', 'heartbroken', 'lost',
+    'tears', 'melancholy', 'regret', 'gloomy', 'miserable', 'hopeless', 'empty',
+    'tired', 'exhausted', 'disappointed', 'disappointing', 'upset', 'sorry', 'grieving',
+    'terrible', 'awful', 'worst', 'failing', 'failed', 'helpless', 'sigh',
+    'udaas', 'dukh', 'dukhi', 'dard', 'rona', 'chinta', 'afsos', 'tanha', 'pareshan',
+    'bura', 'toota',
   ],
   angry: [
-    'angry', 'mad', 'furious', 'hate', 'annoyed', 'irritated', 'rage', 'crazy',
-    'gussa', 'krodh', 'irritate', 'frustrated', 'shouting', 'temper'
+    'angry', 'anger', 'mad', 'furious', 'hate', 'hated', 'hating', 'annoyed',
+    'annoying', 'irritated', 'irritating', 'rage', 'frustrated', 'frustrating',
+    'shouting', 'scream', 'screaming', 'temper', 'unfair', 'stupid', 'idiot',
+    'ridiculous', 'outraged', 'livid', 'pissed', 'bitter', 'resent', 'hostile',
+    'gussa', 'krodh', 'irritate', 'bakwas', 'naraz', 'chidh',
   ],
   fear: [
-    'fear', 'afraid', 'scared', 'darr', 'terrified', 'nervous', 'anxious',
-    'panic', 'horrified', 'threatened', 'frightened', 'dar'
+    'fear', 'afraid', 'scared', 'terrified', 'nervous', 'anxious', 'anxiety',
+    'panic', 'panicking', 'horrified', 'threatened', 'frightened', 'worried', 'worry',
+    'dread', 'stress', 'stressed', 'stressful', 'uneasy', 'tense', 'paranoid',
+    'phobia', 'shaky', 'trembling', 'darr', 'dar', 'ghabrahat', 'ghabra', 'khauf',
   ],
   surprise: [
-    'surprise', 'surprised', 'wow', 'omg', 'shock', 'shocked', 'amazed',
-    'astonished', 'unbelievable', 'arrey', 'kya', 'wonder'
+    'surprise', 'surprised', 'surprising', 'wow', 'omg', 'shock', 'shocked',
+    'shocking', 'amazed', 'astonished', 'unbelievable', 'incredible', 'whoa',
+    'unexpected', 'suddenly', 'speechless', 'stunned', 'startled', 'really',
+    'arrey', 'arre', 'hairan', 'chaunk',
   ],
   disgust: [
-    'disgust', 'disgusted', 'gross', 'nasty', 'awful', 'terrible', 'sick', 'cheeh'
+    'disgust', 'disgusted', 'disgusting', 'gross', 'nasty', 'sick', 'sickening',
+    'revolting', 'repulsive', 'yuck', 'ew', 'eww', 'filthy', 'vile', 'pathetic',
+    'awful', 'horrible', 'rotten', 'cheeh', 'ghin', 'ganda',
   ],
   neutral: [
-    'okay', 'fine', 'normal', 'calm', 'regular', 'standard', 'thik', 'sahi',
-    'average', 'routine', 'neutral'
+    'okay', 'ok', 'fine', 'normal', 'calm', 'regular', 'standard', 'average',
+    'routine', 'neutral', 'usual', 'ordinary', 'meh', 'alright', 'whatever',
+    'thik', 'theek', 'sahi', 'shant',
   ],
 };
 
+// Multi-word phrase patterns for stronger accuracy
+const EMOTION_PHRASES: Array<{ phrase: string; emotion: EmotionType; weight: number }> = [
+  { phrase: 'not happy', emotion: 'sad', weight: 0.75 },
+  { phrase: 'not good', emotion: 'sad', weight: 0.65 },
+  { phrase: 'not okay', emotion: 'sad', weight: 0.7 },
+  { phrase: 'not ok', emotion: 'sad', weight: 0.7 },
+  { phrase: 'not fine', emotion: 'sad', weight: 0.7 },
+  { phrase: 'not great', emotion: 'sad', weight: 0.6 },
+  { phrase: 'feel down', emotion: 'sad', weight: 0.7 },
+  { phrase: 'feeling down', emotion: 'sad', weight: 0.7 },
+  { phrase: 'fed up', emotion: 'angry', weight: 0.8 },
+  { phrase: 'pissed off', emotion: 'angry', weight: 0.85 },
+  { phrase: 'give up', emotion: 'sad', weight: 0.75 },
+  { phrase: 'cant wait', emotion: 'happy', weight: 0.7 },
+  { phrase: 'so proud', emotion: 'happy', weight: 0.75 },
+  { phrase: 'thank you', emotion: 'happy', weight: 0.55 },
+  { phrase: 'no way', emotion: 'surprise', weight: 0.65 },
+  { phrase: 'oh my god', emotion: 'surprise', weight: 0.75 },
+  { phrase: 'freaked out', emotion: 'fear', weight: 0.75 },
+  { phrase: 'scared to death', emotion: 'fear', weight: 0.85 },
+  { phrase: 'broke up', emotion: 'sad', weight: 0.75 },
+  { phrase: 'not bad', emotion: 'happy', weight: 0.45 },
+  { phrase: 'not sad', emotion: 'neutral', weight: 0.55 },
+  { phrase: 'not angry', emotion: 'neutral', weight: 0.55 },
+  { phrase: 'not afraid', emotion: 'neutral', weight: 0.55 },
+  { phrase: 'not scared', emotion: 'neutral', weight: 0.55 },
+];
+
+const NEGATORS = new Set([
+  'not', 'no', 'never', 'dont', 'doesnt', 'didnt', 'isnt', 'arent', 'wasnt',
+  'werent', 'cant', 'cannot', 'wont', 'wouldnt', 'shouldnt', 'hardly', 'barely',
+  'without', 'nahi', 'nhi', 'mat',
+]);
+
+const INTENSIFIERS = new Set([
+  'very', 'really', 'so', 'super', 'extremely', 'deeply', 'totally', 'completely',
+  'absolutely', 'too', 'incredibly', 'truly', 'utterly', 'bahut', 'bohot', 'zyada',
+]);
+
+const CONTRAST_WORDS = new Set(['but', 'however', 'though', 'although', 'yet', 'lekin', 'par']);
+
+const NEGATED_FLIP: Partial<Record<EmotionType, EmotionType>> = {
+  happy: 'sad',
+  sad: 'neutral',
+  angry: 'neutral',
+  fear: 'neutral',
+  disgust: 'neutral',
+  surprise: 'neutral',
+  neutral: 'sad',
+};
+
+const ALL_EMOTIONS: EmotionType[] = [
+  'happy',
+  'sad',
+  'angry',
+  'fear',
+  'surprise',
+  'disgust',
+  'neutral',
+];
+
+function createEmptyScores(base = 0): Record<EmotionType, number> {
+  return {
+    happy: base,
+    sad: base,
+    angry: base,
+    fear: base,
+    surprise: base,
+    disgust: base,
+    neutral: base,
+  };
+}
+
+function normalizePercentages(scores: Record<EmotionType, number>): Array<{ emotion: EmotionType; percentage: number }> {
+  const entries = (Object.entries(scores) as [EmotionType, number][])
+    .filter(([, val]) => val > 0)
+    .sort((a, b) => b[1] - a[1]);
+
+  const sum = entries.reduce((acc, [, val]) => acc + val, 0);
+  if (sum <= 0 || entries.length === 0) {
+    return [{ emotion: 'neutral', percentage: 100 }];
+  }
+
+  const pcts = entries
+    .map(([emotion, val]) => ({
+      emotion,
+      percentage: Math.round((val / sum) * 100),
+    }))
+    .filter((item) => item.percentage > 0);
+
+  if (pcts.length > 0) {
+    const pctSum = pcts.reduce((acc, item) => acc + item.percentage, 0);
+    if (pctSum !== 100) {
+      pcts[0].percentage = Math.max(0, pcts[0].percentage + (100 - pctSum));
+    }
+  }
+
+  return pcts;
+}
+
+export function getDistributionFromScores(
+  scores: Record<EmotionType, number>
+): Array<{ emotion: EmotionType; percentage: number }> {
+  return normalizePercentages(scores);
+}
+
 /**
- * Real-time text sentiment & emotion extractor
+ * Real-time negation-, intensifier-, and phrase-aware text emotion analyzer
  */
 export function analyzeTextInRealTime(text: string): ModalitySignal {
-  const clean = text.toLowerCase().replace(/[^a-z\s]/g, ' ');
-  const words = clean.split(/\s+/).filter(Boolean);
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return {
+      modality: 'text',
+      primaryEmotion: 'neutral',
+      confidence: 0.5,
+      scores: {
+        happy: 0.04,
+        sad: 0.04,
+        angry: 0.02,
+        fear: 0.02,
+        surprise: 0.02,
+        disgust: 0.01,
+        neutral: 0.85,
+      },
+      explanationCue: 'Speak into your microphone or type a message to analyze emotional tone.',
+    };
+  }
 
-  const scores: Record<EmotionType, number> = {
-    happy: 0.05,
-    sad: 0.05,
-    angry: 0.02,
-    fear: 0.02,
-    surprise: 0.03,
-    disgust: 0.01,
-    neutral: 0.2,
-  };
+  // Normalize contractions so negators like "don't", "can't", "isn't" stay intact as single tokens
+  const clean = trimmed
+    .toLowerCase()
+    .replace(/['’]/g, '')
+    .replace(/[^a-z\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 
-  // Count exact keyword occurrences
-  for (const word of words) {
-    for (const [emotion, keywords] of Object.entries(EMOTION_LEXICON) as [EmotionType, string[]][]) {
-      if (keywords.includes(word)) {
-        scores[emotion] += 0.35;
+  const words = clean.split(' ').filter(Boolean);
+  const scores = createEmptyScores(0.02);
+  scores.neutral = 0.08;
+
+  const matchedCues: string[] = [];
+  const consumedIndices = new Set<number>();
+
+  // 1. Check multi-word phrases first
+  for (const { phrase, emotion, weight } of EMOTION_PHRASES) {
+    const pTokens = phrase.split(' ');
+    for (let i = 0; i <= words.length - pTokens.length; i++) {
+      let match = true;
+      for (let j = 0; j < pTokens.length; j++) {
+        if (words[i + j] !== pTokens[j]) {
+          match = false;
+          break;
+        }
+      }
+      if (match) {
+        scores[emotion] += weight;
+        matchedCues.push(`"${phrase}"`);
+        for (let j = 0; j < pTokens.length; j++) {
+          consumedIndices.add(i + j);
+        }
       }
     }
   }
 
-  // Find dominant emotion
-  let primaryEmotion: EmotionType = 'happy';
-  let maxScore = 0;
-  let sum = 0;
+  // 2. Check individual words with negation, intensifier, and contrast weighting
+  let contrastBoost = 1.0;
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
+    if (CONTRAST_WORDS.has(word)) {
+      contrastBoost = 1.25;
+      continue;
+    }
+    if (consumedIndices.has(i)) continue;
 
-  for (const [emotion, score] of Object.entries(scores) as [EmotionType, number][]) {
-    sum += score;
-    if (score > maxScore) {
-      maxScore = score;
+    // Look back up to 2 words for negator or intensifier
+    const prev1 = i >= 1 ? words[i - 1] : '';
+    const prev2 = i >= 2 ? words[i - 2] : '';
+    const isNegated = NEGATORS.has(prev1) || NEGATORS.has(prev2);
+    const isIntensified = INTENSIFIERS.has(prev1) || INTENSIFIERS.has(prev2);
+
+    // Avoid counting standalone "really" as surprise when used as an intensifier before another word
+    if (word === 'really' && i + 1 < words.length) {
+      continue;
+    }
+
+    for (const emotion of ALL_EMOTIONS) {
+      if (EMOTION_LEXICON[emotion].includes(word)) {
+        const baseWeight = (emotion === 'neutral' ? 0.35 : 0.5) * contrastBoost;
+        const weight = isIntensified ? baseWeight * 1.45 : baseWeight;
+
+        if (isNegated) {
+          const flipped = NEGATED_FLIP[emotion] ?? 'neutral';
+          scores[flipped] += weight * 0.9;
+          matchedCues.push(`"not ${word}"`);
+        } else {
+          scores[emotion] += weight;
+          matchedCues.push(`"${word}"`);
+        }
+        break;
+      }
+    }
+  }
+
+  // 3. Punctuation signals
+  const exclamations = (trimmed.match(/!/g) || []).length;
+  if (exclamations >= 1 && matchedCues.length > 0) {
+    // Boost top non-neutral emotion slightly
+    const topNonNeutral = ALL_EMOTIONS.filter((e) => e !== 'neutral').sort(
+      (a, b) => scores[b] - scores[a]
+    )[0];
+    if (scores[topNonNeutral] > 0.1) {
+      scores[topNonNeutral] += Math.min(0.25, exclamations * 0.1);
+    }
+  }
+
+  // If no emotion keywords matched at all, classify honestly as neutral
+  const hasCue = matchedCues.length > 0;
+  if (!hasCue) {
+    return {
+      modality: 'text',
+      primaryEmotion: 'neutral',
+      confidence: 0.72,
+      scores: {
+        happy: 0.06,
+        sad: 0.06,
+        angry: 0.03,
+        fear: 0.03,
+        surprise: 0.04,
+        disgust: 0.02,
+        neutral: 0.76,
+      },
+      explanationCue: 'No strong emotional keywords were found, so the wording reads as neutral.',
+    };
+  }
+
+  // Normalize probability scores
+  const sum = ALL_EMOTIONS.reduce((acc, e) => acc + scores[e], 0) || 1;
+  const normalized = createEmptyScores(0);
+  let primaryEmotion: EmotionType = 'neutral';
+  let maxVal = -1;
+
+  for (const emotion of ALL_EMOTIONS) {
+    const prob = scores[emotion] / sum;
+    normalized[emotion] = parseFloat(prob.toFixed(3));
+    if (prob > maxVal) {
+      maxVal = prob;
       primaryEmotion = emotion;
     }
   }
 
-  // Normalize scores between 0 and 1
-  for (const key of Object.keys(scores) as EmotionType[]) {
-    scores[key] = parseFloat((scores[key] / sum).toFixed(2));
-  }
-
-  const confidence = Math.min(0.95, Math.max(0.65, parseFloat(scores[primaryEmotion].toFixed(2))));
+  const confidence = parseFloat(Math.min(0.96, Math.max(0.45, maxVal)).toFixed(3));
+  const cueSample = Array.from(new Set(matchedCues)).slice(0, 3).join(', ');
 
   return {
     modality: 'text',
     primaryEmotion,
     confidence,
-    scores,
-    explanationCue: `Spoken language contains prominent ${EMOTION_CONFIG[primaryEmotion].label.toLowerCase()} phrasing.`,
+    scores: normalized,
+    explanationCue: `Key cues (${cueSample}) point most strongly to ${EMOTION_CONFIG[
+      primaryEmotion
+    ].label.toLowerCase()}.`,
   };
 }
 
 /**
- * Real-time acoustic analysis based on live volume (RMS) and pitch frequency
+ * Estimate fundamental vocal pitch (F0) in Hz using time-domain autocorrelation.
+ * Much more accurate for human speech than picking a single FFT magnitude bin.
  */
-export function analyzeAcousticsInRealTime(volume: number, pitchHz: number): ModalitySignal {
-  let primaryEmotion: EmotionType = 'happy';
-  let confidence = 0.78;
+export function estimatePitchHz(buffer: Float32Array, sampleRate: number): number {
+  const size = buffer.length;
+  let rms = 0;
+  for (let i = 0; i < size; i++) {
+    rms += buffer[i] * buffer[i];
+  }
+  rms = Math.sqrt(rms / size);
+  if (rms < 0.015) return 0; // silence / low noise floor
 
-  // Extremely loud speech indicates anger (must be checked before happy threshold)
-  if (volume > 0.3) {
-    primaryEmotion = 'angry';
-    confidence = 0.84;
-  } else if (volume > 0.08 && pitchHz > 170) {
-    // Higher vocal energy and elevated pitch indicate happiness / positive excitement
-    primaryEmotion = 'happy';
-    confidence = Math.min(0.92, 0.72 + volume * 0.5);
-  } else if (volume < 0.04 && pitchHz < 140) {
-    // Very quiet, low frequency voice indicates sadness
-    primaryEmotion = 'sad';
-    confidence = 0.76;
-  } else if (pitchHz > 250) {
-    // Sudden high pitch spike indicates surprise
-    primaryEmotion = 'surprise';
-    confidence = 0.81;
-  } else {
-    // Standard speaking voice
-    primaryEmotion = 'happy';
-    confidence = 0.75;
+  // Human speech fundamental frequency range: 75 Hz to 400 Hz
+  const minLag = Math.floor(sampleRate / 400);
+  const maxLag = Math.min(Math.floor(sampleRate / 75), Math.floor(size / 2));
+
+  let bestLag = -1;
+  let bestCorr = 0;
+  let energy0 = 0;
+
+  for (let i = 0; i < size - maxLag; i++) {
+    energy0 += buffer[i] * buffer[i];
+  }
+  if (energy0 <= 0) return 0;
+
+  for (let lag = minLag; lag <= maxLag; lag++) {
+    let corr = 0;
+    for (let i = 0; i < size - maxLag; i++) {
+      corr += buffer[i] * buffer[i + lag];
+    }
+    const normalizedCorr = corr / energy0;
+    if (normalizedCorr > bestCorr) {
+      bestCorr = normalizedCorr;
+      bestLag = lag;
+    }
   }
 
-  const scores: Record<EmotionType, number> = {
-    happy: 0.1,
-    sad: 0.08,
-    angry: 0.04,
-    fear: 0.03,
-    surprise: 0.05,
-    disgust: 0.01,
-    neutral: 0.09,
-  };
-  scores[primaryEmotion] = confidence;
+  // Require reasonable periodicity to reject broadband noise / consonants
+  if (bestLag > 0 && bestCorr > 0.35) {
+    return sampleRate / bestLag;
+  }
+  return 0;
+}
+
+export function computeRmsVolume(buffer: Float32Array): number {
+  let sum = 0;
+  for (let i = 0; i < buffer.length; i++) {
+    sum += buffer[i] * buffer[i];
+  }
+  return Math.sqrt(sum / buffer.length);
+}
+
+export interface VoiceFrameSample {
+  volume: number; // RMS 0..1
+  pitchHz: number; // 0 if unvoiced
+}
+
+/**
+ * Classifies emotion from acoustic features (RMS volume, F0 pitch, and pitch variation).
+ */
+export function analyzeAcousticsInRealTime(
+  volume: number,
+  pitchHz: number,
+  pitchStdHz = 0
+): ModalitySignal {
+  const scores = createEmptyScores(0.05);
+
+  if (volume < 0.02) {
+    scores.neutral = 0.72;
+    scores.sad = 0.08;
+    scores.happy = 0.05;
+    scores.angry = 0.03;
+    scores.fear = 0.03;
+    scores.surprise = 0.03;
+    scores.disgust = 0.02;
+  } else {
+    // High energy + elevated/loud vocalization -> Angry vs Excited/Happy
+    if (volume > 0.22 && pitchHz > 180) {
+      scores.angry = 0.55;
+      scores.surprise = 0.16;
+      scores.happy = 0.12;
+      scores.fear = 0.07;
+      scores.neutral = 0.05;
+      scores.sad = 0.03;
+      scores.disgust = 0.02;
+    } else if (volume > 0.22) {
+      scores.angry = 0.62;
+      scores.disgust = 0.08;
+      scores.neutral = 0.09;
+      scores.fear = 0.07;
+      scores.happy = 0.06;
+      scores.surprise = 0.05;
+      scores.sad = 0.03;
+    } else if (pitchHz > 265) {
+      // Very high pitch spike
+      scores.surprise = 0.44;
+      scores.fear = 0.2;
+      scores.happy = 0.18;
+      scores.angry = 0.07;
+      scores.neutral = 0.06;
+      scores.sad = 0.03;
+      scores.disgust = 0.02;
+    } else if (pitchHz > 175 && pitchStdHz > 22 && volume >= 0.05) {
+      // Upbeat, pitch-varied voice
+      scores.happy = 0.52;
+      scores.surprise = 0.14;
+      scores.neutral = 0.16;
+      scores.angry = 0.06;
+      scores.fear = 0.05;
+      scores.sad = 0.05;
+      scores.disgust = 0.02;
+    } else if (volume < 0.06 && (pitchHz === 0 || pitchHz < 145)) {
+      // Quiet, low-energy, low-pitch speech
+      scores.sad = 0.48;
+      scores.neutral = 0.28;
+      scores.fear = 0.08;
+      scores.happy = 0.05;
+      scores.angry = 0.04;
+      scores.disgust = 0.04;
+      scores.surprise = 0.03;
+    } else if (pitchStdHz > 38 && volume >= 0.04 && volume <= 0.18) {
+      // High pitch variability at moderate energy
+      scores.fear = 0.34;
+      scores.surprise = 0.24;
+      scores.happy = 0.18;
+      scores.neutral = 0.1;
+      scores.sad = 0.06;
+      scores.angry = 0.05;
+      scores.disgust = 0.03;
+    } else {
+      // Calm, steady speaking voice
+      scores.neutral = 0.5;
+      scores.happy = 0.18;
+      scores.sad = 0.12;
+      scores.surprise = 0.06;
+      scores.fear = 0.05;
+      scores.angry = 0.05;
+      scores.disgust = 0.04;
+    }
+  }
+
+  const sum = ALL_EMOTIONS.reduce((acc, e) => acc + scores[e], 0) || 1;
+  let primaryEmotion: EmotionType = 'neutral';
+  let maxVal = -1;
+  for (const emotion of ALL_EMOTIONS) {
+    scores[emotion] = parseFloat((scores[emotion] / sum).toFixed(3));
+    if (scores[emotion] > maxVal) {
+      maxVal = scores[emotion];
+      primaryEmotion = emotion;
+    }
+  }
+
+  const pitchLabel = pitchHz > 0 ? `${Math.round(pitchHz)} Hz` : 'low/unvoiced';
+  const variationNote = pitchStdHz > 0 ? `, variation ±${Math.round(pitchStdHz)} Hz` : '';
 
   return {
     modality: 'voice',
     primaryEmotion,
-    confidence,
+    confidence: parseFloat(Math.min(0.92, Math.max(0.4, maxVal)).toFixed(3)),
     scores,
-    explanationCue: `Vocal pitch (${Math.round(pitchHz)} Hz) and acoustic energy reflect a ${EMOTION_CONFIG[primaryEmotion].label.toLowerCase()} state.`,
+    explanationCue: `Estimated vocal pitch (${pitchLabel}${variationNote}) and energy (${Math.round(
+      Math.min(100, volume * 300)
+    )}%) reflect a ${EMOTION_CONFIG[primaryEmotion].label.toLowerCase()} tone.`,
   };
+}
+
+export interface VoiceSummaryResult {
+  signal: ModalitySignal;
+  avgVolume: number;
+  avgPitchHz: number;
+  pitchStdHz: number;
+  voicedFrameCount: number;
+}
+
+/**
+ * Summarizes an array of live or decoded audio frames into a single voice emotion prediction.
+ */
+export function summarizeVoiceSamples(samples: VoiceFrameSample[]): VoiceSummaryResult | null {
+  const active = samples.filter((s) => s.volume >= 0.02);
+  if (active.length === 0) {
+    return null;
+  }
+
+  const avgVolume = active.reduce((acc, s) => acc + s.volume, 0) / active.length;
+  const voiced = active.filter((s) => s.pitchHz > 0);
+  const avgPitchHz =
+    voiced.length > 0
+      ? voiced.reduce((acc, s) => acc + s.pitchHz, 0) / voiced.length
+      : 0;
+
+  let pitchStdHz = 0;
+  if (voiced.length > 1) {
+    const variance =
+      voiced.reduce((acc, s) => acc + (s.pitchHz - avgPitchHz) ** 2, 0) / voiced.length;
+    pitchStdHz = Math.sqrt(variance);
+  }
+
+  const signal = analyzeAcousticsInRealTime(avgVolume, avgPitchHz, pitchStdHz);
+
+  return {
+    signal,
+    avgVolume,
+    avgPitchHz,
+    pitchStdHz,
+    voicedFrameCount: voiced.length,
+  };
+}
+
+/**
+ * Decodes an uploaded audio file in the browser and analyzes its acoustic features.
+ */
+export async function analyzeAudioFile(file: File): Promise<VoiceSummaryResult | null> {
+  const AudioContextClass =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioContextClass) {
+    throw new Error('Web Audio API is not supported in this browser.');
+  }
+
+  const arrayBuffer = await file.arrayBuffer();
+  const audioCtx = new AudioContextClass();
+  try {
+    const audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
+    const channelData = audioBuffer.getChannelData(0);
+    const frameSize = 2048;
+    const hopSize = Math.max(frameSize, Math.floor(channelData.length / 120));
+    const samples: VoiceFrameSample[] = [];
+
+    for (let i = 0; i + frameSize <= channelData.length; i += hopSize) {
+      const slice = channelData.subarray(i, i + frameSize);
+      const volume = computeRmsVolume(slice);
+      const pitchHz = volume >= 0.02 ? estimatePitchHz(slice, audioBuffer.sampleRate) : 0;
+      samples.push({ volume, pitchHz });
+    }
+
+    return summarizeVoiceSamples(samples);
+  } finally {
+    audioCtx.close().catch(() => {});
+  }
 }
 
 /**
@@ -148,12 +569,15 @@ export function synthesizeLiveMultimodalSession(
   face: ModalitySignal,
   voice: ModalitySignal,
   text: ModalitySignal,
-  transcript: string
+  transcript: string,
+  timelineSnapshots?: DetailedAnalysisResult['timeline']
 ): DetailedAnalysisResult {
   const alignment = evaluateSignalAlignment(face, voice, text);
   const whyExplanation = generateExplainableInsight(face, voice, text);
 
-  const isAgreement = face.primaryEmotion === voice.primaryEmotion && voice.primaryEmotion === text.primaryEmotion;
+  const isAgreement =
+    face.primaryEmotion === voice.primaryEmotion &&
+    voice.primaryEmotion === text.primaryEmotion;
 
   let primaryEmotion: EmotionType = face.primaryEmotion;
   let secondaryEmotion: EmotionType | undefined = undefined;
@@ -164,7 +588,6 @@ export function synthesizeLiveMultimodalSession(
     isCompound = false;
     compoundName = EMOTION_CONFIG[primaryEmotion].label;
   } else {
-    // Check dominant pair across all three modalities
     isCompound = true;
     if (face.primaryEmotion === text.primaryEmotion) {
       primaryEmotion = face.primaryEmotion;
@@ -176,7 +599,6 @@ export function synthesizeLiveMultimodalSession(
       primaryEmotion = face.primaryEmotion;
       secondaryEmotion = text.primaryEmotion;
     } else {
-      // All three differ: pick the two highest-confidence modalities
       const sorted = [face, voice, text].sort((a, b) => b.confidence - a.confidence);
       primaryEmotion = sorted[0].primaryEmotion;
       secondaryEmotion = sorted[1].primaryEmotion;
@@ -184,31 +606,54 @@ export function synthesizeLiveMultimodalSession(
     compoundName = `${EMOTION_CONFIG[primaryEmotion].label} · ${EMOTION_CONFIG[secondaryEmotion].label}`;
   }
 
+  // Weighted fusion of full 7-emotion distributions
+  const fusedScores = createEmptyScores(0);
+  for (const emotion of ALL_EMOTIONS) {
+    fusedScores[emotion] =
+      0.45 * (face.scores[emotion] ?? 0) +
+      0.25 * (voice.scores[emotion] ?? 0) +
+      0.3 * (text.scores[emotion] ?? 0);
+  }
+  const distribution = normalizePercentages(fusedScores);
+
   const avgConfidence = parseFloat(
-    ((face.confidence + voice.confidence + text.confidence) / 3).toFixed(2)
+    Math.min(
+      0.98,
+      Math.max(
+        0.35,
+        (face.confidence * 0.45 + voice.confidence * 0.25 + text.confidence * 0.3) *
+          (isAgreement ? 1.12 : 1)
+      )
+    ).toFixed(2)
   );
 
-  // Build normalized emotion distribution summing to 100%
-  const rawWeights: Record<EmotionType, number> = {
-    happy: 0,
-    sad: 0,
-    angry: 0,
-    fear: 0,
-    surprise: 0,
-    disgust: 0,
-    neutral: 0,
-  };
-  rawWeights[face.primaryEmotion] += face.confidence;
-  rawWeights[voice.primaryEmotion] += voice.confidence;
-  rawWeights[text.primaryEmotion] += text.confidence;
-  const weightSum = face.confidence + voice.confidence + text.confidence || 1;
-  const distribution = (Object.entries(rawWeights) as [EmotionType, number][])
-    .filter(([, val]) => val > 0)
-    .sort((a, b) => b[1] - a[1])
-    .map(([emotion, val]) => ({
-      emotion,
-      percentage: Math.round((val / weightSum) * 100),
-    }));
+  const defaultTimeline: DetailedAnalysisResult['timeline'] = [
+    {
+      timestamp: 'Start',
+      seconds: 0,
+      overallEmotionLabel: 'Neutral',
+      primaryEmotion: 'neutral',
+      isCompound: false,
+      signals: {
+        face: { emotion: 'neutral', confidence: 0.7 },
+        voice: { emotion: 'neutral', confidence: 0.7 },
+        text: { emotion: 'neutral', confidence: 0.7 },
+      },
+    },
+    {
+      timestamp: 'Final',
+      seconds: 1,
+      overallEmotionLabel: compoundName,
+      primaryEmotion,
+      secondaryEmotion,
+      isCompound,
+      signals: {
+        face: { emotion: face.primaryEmotion, confidence: face.confidence },
+        voice: { emotion: voice.primaryEmotion, confidence: voice.confidence },
+        text: { emotion: text.primaryEmotion, confidence: text.confidence },
+      },
+    },
+  ];
 
   return {
     id: `rec_live_${Date.now()}`,
@@ -220,7 +665,7 @@ export function synthesizeLiveMultimodalSession(
     isCompound,
     compoundName,
     confidence: avgConfidence,
-    transcript: transcript || 'Speech synchronized with video stream.',
+    transcript: transcript.trim() || 'No spoken transcript captured.',
     distribution,
     signals: {
       face,
@@ -229,44 +674,9 @@ export function synthesizeLiveMultimodalSession(
     },
     alignment,
     whyExplanation,
-    timeline: [
-      {
-        timestamp: '00s',
-        seconds: 0,
-        overallEmotionLabel: 'Neutral',
-        primaryEmotion: 'neutral',
-        isCompound: false,
-        signals: {
-          face: { emotion: 'neutral', confidence: 0.8 },
-          voice: { emotion: 'neutral', confidence: 0.8 },
-          text: { emotion: 'neutral', confidence: 0.8 },
-        },
-      },
-      {
-        timestamp: '15s',
-        seconds: 15,
-        overallEmotionLabel: `${EMOTION_CONFIG[primaryEmotion].label}`,
-        primaryEmotion,
-        isCompound: false,
-        signals: {
-          face: { emotion: face.primaryEmotion, confidence: face.confidence },
-          voice: { emotion: voice.primaryEmotion, confidence: voice.confidence },
-          text: { emotion: text.primaryEmotion, confidence: text.confidence },
-        },
-      },
-      {
-        timestamp: '30s',
-        seconds: 30,
-        overallEmotionLabel: compoundName,
-        primaryEmotion,
-        secondaryEmotion,
-        isCompound,
-        signals: {
-          face: { emotion: face.primaryEmotion, confidence: face.confidence },
-          voice: { emotion: voice.primaryEmotion, confidence: voice.confidence },
-          text: { emotion: text.primaryEmotion, confidence: text.confidence },
-        },
-      },
-    ],
+    timeline:
+      timelineSnapshots && timelineSnapshots.length > 0
+        ? timelineSnapshots
+        : defaultTimeline,
   };
 }

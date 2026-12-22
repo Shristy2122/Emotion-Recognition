@@ -3,6 +3,13 @@ import { Camera, CameraOff, CheckCircle2, AlertCircle, Image as ImageIcon, Refre
 
 export type CameraStatus = 'idle' | 'loading' | 'active' | 'error';
 
+export interface DetectedEmotionOverlay {
+  label: string;
+  emoji: string;
+  confidence: number;
+  color: string;
+}
+
 interface CameraPreviewProps {
   isActive?: boolean;
   isFaceDetected?: boolean;
@@ -10,6 +17,9 @@ interface CameraPreviewProps {
   className?: string;
   onClearImage?: () => void;
   onStatusChange?: (status: CameraStatus, errorMessage?: string | null) => void;
+  onVideoReady?: (videoEl: HTMLVideoElement | null) => void;
+  detectedEmotion?: DetectedEmotionOverlay | null;
+  isModelLoading?: boolean;
 }
 
 function getCameraErrorMessage(err: unknown): { title: string; detail: string } {
@@ -84,6 +94,9 @@ export const CameraPreview: React.FC<CameraPreviewProps> = ({
   className = '',
   onClearImage,
   onStatusChange,
+  onVideoReady,
+  detectedEmotion = null,
+  isModelLoading = false,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -218,6 +231,19 @@ export const CameraPreview: React.FC<CameraPreviewProps> = ({
     };
   }, [stream, status]);
 
+  // Expose live <video> element to parent for real-time ML inference
+  useEffect(() => {
+    if (!onVideoReady) return;
+    if (isActive && status === 'active' && stream && !uploadedImageSrc) {
+      onVideoReady(videoRef.current);
+    } else {
+      onVideoReady(null);
+    }
+    return () => {
+      onVideoReady(null);
+    };
+  }, [isActive, status, stream, uploadedImageSrc, onVideoReady]);
+
   const handleRetry = useCallback(() => {
     setRetryCount((c) => c + 1);
   }, []);
@@ -275,7 +301,15 @@ export const CameraPreview: React.FC<CameraPreviewProps> = ({
 
           {/* Aesthetic Face Mesh Scanning Overlay */}
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-            <div className="relative w-44 h-60 sm:w-52 sm:h-72 rounded-[52px] border-2 border-dashed border-[#49D6FF]/70 shadow-glow-cyan flex flex-col items-center justify-center">
+            <div
+              className="relative w-44 h-60 sm:w-52 sm:h-72 rounded-[52px] border-2 border-dashed flex flex-col items-center justify-center transition-colors duration-300"
+              style={{
+                borderColor: detectedEmotion ? `${detectedEmotion.color}B3` : 'rgba(73, 214, 255, 0.7)',
+                boxShadow: detectedEmotion
+                  ? `0 0 24px ${detectedEmotion.color}33`
+                  : '0 0 25px rgba(73, 214, 255, 0.25)',
+              }}
+            >
               {/* Eye points */}
               <div className="flex gap-12 sm:gap-14 mb-8">
                 <div className="w-2.5 h-2.5 rounded-full bg-[#49D6FF]/90 animate-pulse shadow-glow-cyan" />
@@ -291,10 +325,22 @@ export const CameraPreview: React.FC<CameraPreviewProps> = ({
           </div>
 
           {/* Top Status */}
-          <div className="absolute top-4 left-1/2 -translate-x-1/2 flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#060B18]/80 border border-white/10 backdrop-blur-md text-[11px] font-mono">
+          <div className="absolute top-4 left-1/2 -translate-x-1/2 flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#060B18]/80 border border-white/10 backdrop-blur-md text-[11px] font-mono whitespace-nowrap">
             <Camera size={13} className="text-[#49D6FF]" />
-            <span className="text-[#F4F7FF]">Live Camera Feed</span>
-            {isFaceDetected ? (
+            <span className="text-[#F4F7FF]">Live Camera</span>
+            {isModelLoading ? (
+              <span className="flex items-center gap-1 text-[#49D6FF]">
+                <RefreshCw size={12} className="animate-spin" /> Loading AI...
+              </span>
+            ) : detectedEmotion ? (
+              <span
+                className="flex items-center gap-1 font-semibold"
+                style={{ color: detectedEmotion.color }}
+              >
+                {detectedEmotion.emoji} {detectedEmotion.label}{' '}
+                {Math.round(detectedEmotion.confidence * 100)}%
+              </span>
+            ) : isFaceDetected ? (
               <span className="flex items-center gap-1 text-[#4ADE80]">
                 <CheckCircle2 size={12} /> Ready ✓
               </span>

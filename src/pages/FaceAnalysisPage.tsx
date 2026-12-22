@@ -1,26 +1,98 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, RefreshCw, Upload, Sparkles, Camera } from 'lucide-react';
+import { ArrowLeft, RefreshCw, Upload, Sparkles, Camera, AlertCircle } from 'lucide-react';
 import { PageContainer } from '../components/PageContainer';
 import { GlassCard } from '../components/GlassCard';
 import { Button } from '../components/Button';
 import { CameraPreview } from '../components/CameraPreview';
+import {
+  loadFaceEmotionModels,
+  detectFaceEmotion,
+  ExpressionSmoother,
+  FaceEmotionResult,
+} from '../services/faceEmotionService';
+import { analysisService } from '../services/analysisService';
+import { EMOTION_CONFIG } from '../utils/emotionColors';
+import { DetailedAnalysisResult } from '../types/emotion';
 
 export const FaceAnalysisPage: React.FC = () => {
   const [isCameraActive, setIsCameraActive] = useState(true);
   const [uploadedImageSrc, setUploadedImageSrc] = useState<string | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [analyzed, setAnalyzed] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const analyzeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [modelStatus, setModelStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [liveResult, setLiveResult] = useState<FaceEmotionResult | null>(null);
+  const [finalResult, setFinalResult] = useState<FaceEmotionResult | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const videoElRef = useRef<HTMLVideoElement | null>(null);
+  const smootherRef = useRef(new ExpressionSmoother(0.38));
+  const detectingRef = useRef(false);
+
+  // Load face-api models on mount
   useEffect(() => {
+    let cancelled = false;
+    setModelStatus('loading');
+    loadFaceEmotionModels()
+      .then(() => {
+        if (!cancelled) setModelStatus('ready');
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          console.warn('Face model load failed:', err);
+          setModelStatus('error');
+          setErrorMessage(
+            err instanceof Error
+              ? err.message
+              : 'Could not load facial emotion AI models. Check your internet connection.'
+          );
+        }
+      });
     return () => {
-      if (analyzeTimeoutRef.current) {
-        clearTimeout(analyzeTimeoutRef.current);
-      }
+      cancelled = true;
     };
   }, []);
+
+  const handleVideoReady = useCallback((videoEl: HTMLVideoElement | null) => {
+    videoElRef.current = videoEl;
+    if (!videoEl) {
+      smootherRef.current.reset();
+    }
+  }, []);
+
+  // Live continuous webcam expression detection
+  useEffect(() => {
+    if (finalResult || uploadedImageSrc || !isCameraActive || modelStatus !== 'ready') {
+      return;
+    }
+
+    let cancelled = false;
+    const interval = setInterval(async () => {
+      const videoEl = videoElRef.current;
+      if (!videoEl || detectingRef.current) return;
+
+      detectingRef.current = true;
+      try {
+        const result = await detectFaceEmotion(videoEl, {
+          inputSize: 320,
+          scoreThreshold: 0.4,
+          smoother: smootherRef.current,
+        });
+        if (!cancelled) {
+          setLiveResult(result);
+        }
+      } catch (err) {
+        console.warn('Live face detection frame error:', err);
+      } finally {
+        detectingRef.current = false;
+      }
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [finalResult, uploadedImageSrc, isCameraActive, modelStatus]);
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -29,10 +101,11 @@ export const FaceAnalysisPage: React.FC = () => {
       reader.onload = (event) => {
         setUploadedImageSrc(event.target?.result as string);
         setIsCameraActive(false);
+        setLiveResult(null);
+        setErrorMessage(null);
       };
       reader.readAsDataURL(file);
     }
-    // Reset input so selecting the same file again still triggers onChange
     e.target.value = '';
   };
 
@@ -43,28 +116,105 @@ export const FaceAnalysisPage: React.FC = () => {
   const handleClearImage = () => {
     setUploadedImageSrc(null);
     setIsCameraActive(true);
+    setErrorMessage(null);
+    smootherRef.current.reset();
   };
 
-  const handleAnalyze = () => {
+  const persistFaceResult = (res: FaceEmotionResult) => {
+    const record: DetailedAnalysisResult = {
+      id: `rec_face_${Date.now()}`,
+      timestamp: 'Just now',
+      createdAt: new Date().toISOString(),
+      modality: 'face',
+      primaryEmotion: res.signal.primaryEmotion,
+      isCompound: false,
+      confidence: res.signal.confidence,
+      distribution: res.topScores,
+      signals: { face: res.signal },
+    };
+    analysisService.setCurrentResult(record);
+    analysisService.saveResult(record);
+  };
+
+  const handleAnalyze = async () => {
+    setErrorMessage(null);
     setIsAnalyzing(true);
-    if (analyzeTimeoutRef.current) {
-      clearTimeout(analyzeTimeoutRef.current);
-    }
-    analyzeTimeoutRef.current = setTimeout(() => {
+
+    try {
+      await loadFaceEmotionModels();
+      setModelStatus('ready');
+
+      let detected: FaceEmotionResult | null = null;
+
+      if (uploadedImageSrc) {
+        // Load uploaded data URL into an HTMLImageElement for real inference
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        await new Promise<void>((resolve, reject) => {
+          img.onload = () => resolve();
+          img.onerror = () => reject(new Error('Could not read the uploaded image.'));
+          img.src = uploadedImageSrc;
+        });
+        detected = await detectFaceEmotion(img, {
+          inputSize: 416,
+          scoreThreshold: 0.3,
+        });
+      } else if (videoElRef.current) {
+        detected =
+          (await detectFaceEmotion(videoElRef.current, {
+            inputSize: 320,
+            scoreThreshold: 0.35,
+            smoother: smootherRef.current,
+          })) || liveResult;
+      } else {
+        setErrorMessage('Camera is not active. Start the camera or upload a photo first.');
+        return;
+      }
+
+      if (!detected) {
+        setErrorMessage(
+          'No face detected. Make sure your face is clearly visible, well-lit, and facing the camera, then try again.'
+        );
+        return;
+      }
+
+      setFinalResult(detected);
+      persistFaceResult(detected);
+    } catch (err) {
+      console.warn('Face analysis failed:', err);
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : 'Facial analysis failed. Please try again.'
+      );
+    } finally {
       setIsAnalyzing(false);
-      setAnalyzed(true);
-    }, 1200);
+    }
   };
 
   const handleReset = () => {
-    setAnalyzed(false);
+    setFinalResult(null);
+    setErrorMessage(null);
+    smootherRef.current.reset();
   };
+
+  const liveOverlay = liveResult
+    ? {
+        label: EMOTION_CONFIG[liveResult.signal.primaryEmotion].label,
+        emoji: EMOTION_CONFIG[liveResult.signal.primaryEmotion].emoji,
+        confidence: liveResult.signal.confidence,
+        color: EMOTION_CONFIG[liveResult.signal.primaryEmotion].color,
+      }
+    : null;
+
+  const finalConfig = finalResult ? EMOTION_CONFIG[finalResult.signal.primaryEmotion] : null;
+  const finalPct = finalResult ? Math.round(finalResult.signal.confidence * 100) : 0;
 
   return (
     <PageContainer
       tagline="Single Modality"
       title="Face Analysis"
-      subtitle="Let your expression speak."
+      subtitle="Real-time on-device facial expression recognition."
       maxWidth="max-w-4xl"
     >
       <div className="space-y-6">
@@ -77,15 +227,46 @@ export const FaceAnalysisPage: React.FC = () => {
           className="hidden"
         />
 
-        {!analyzed ? (
+        {!finalResult || !finalConfig ? (
           <div className="space-y-6">
             {/* Real Webcam or Uploaded Image Viewfinder */}
             <CameraPreview
               isActive={isCameraActive}
+              isFaceDetected={Boolean(liveResult)}
               uploadedImageSrc={uploadedImageSrc}
               onClearImage={handleClearImage}
+              onVideoReady={handleVideoReady}
+              detectedEmotion={liveOverlay}
+              isModelLoading={modelStatus === 'loading' && isCameraActive && !uploadedImageSrc}
               className="shadow-2xl"
             />
+
+            {/* Status / Error Banner */}
+            {errorMessage && (
+              <div className="p-3.5 rounded-2xl bg-[#F87171]/10 border border-[#F87171]/30 text-xs text-[#F87171] flex items-center gap-2.5">
+                <AlertCircle size={16} className="shrink-0" />
+                <span>{errorMessage}</span>
+              </div>
+            )}
+
+            {/* Live AI Reading Strip */}
+            {!uploadedImageSrc && isCameraActive && modelStatus === 'ready' && (
+              <div className="px-4 py-3 rounded-2xl bg-white/[0.03] border border-white/[0.07] flex items-center justify-between text-xs font-mono">
+                <span className="text-[#8C9AB5]">Live AI Detection</span>
+                {liveResult ? (
+                  <span
+                    className="font-semibold"
+                    style={{ color: EMOTION_CONFIG[liveResult.signal.primaryEmotion].color }}
+                  >
+                    {EMOTION_CONFIG[liveResult.signal.primaryEmotion].emoji}{' '}
+                    {EMOTION_CONFIG[liveResult.signal.primaryEmotion].label} ·{' '}
+                    {Math.round(liveResult.signal.confidence * 100)}%
+                  </span>
+                ) : (
+                  <span className="text-[#FCD34D]">Looking for a face...</span>
+                )}
+              </div>
+            )}
 
             {/* Controls */}
             <div className="flex flex-wrap items-center justify-between gap-4 p-4 rounded-2xl bg-white/[0.03] border border-white/[0.08]">
@@ -122,12 +303,16 @@ export const FaceAnalysisPage: React.FC = () => {
               <Button
                 size="md"
                 onClick={handleAnalyze}
-                disabled={isAnalyzing}
+                disabled={isAnalyzing || modelStatus === 'loading'}
                 className="shadow-glow-sm"
               >
                 {isAnalyzing ? (
                   <>
                     <RefreshCw size={16} className="animate-spin" /> Analyzing Face...
+                  </>
+                ) : modelStatus === 'loading' ? (
+                  <>
+                    <RefreshCw size={16} className="animate-spin" /> Loading AI Model...
                   </>
                 ) : (
                   <>
@@ -138,55 +323,66 @@ export const FaceAnalysisPage: React.FC = () => {
             </div>
           </div>
         ) : (
-          /* Face Results State */
+          /* Real Face Results State */
           <div className="space-y-6">
             {/* Current Emotion Card */}
-            <GlassCard className="text-center py-10 space-y-4 border-[#60A5FA]/30 bg-[#60A5FA]/[0.04]">
+            <GlassCard
+              className="text-center py-10 space-y-4"
+            >
               <span className="text-xs font-mono uppercase tracking-widest text-[#8C9AB5]">
-                Current Emotion
+                Detected Facial Emotion
               </span>
-              <div className="text-6xl">😢</div>
-              <h2 className="text-3xl font-extrabold text-[#F4F7FF]">Sad</h2>
-              <div className="inline-block px-4 py-1.5 rounded-full bg-[#60A5FA]/15 border border-[#60A5FA]/30 font-mono text-sm text-[#60A5FA] font-semibold">
-                78% Confidence
+              <div className="text-6xl">{finalConfig.emoji}</div>
+              <h2 className="text-3xl font-extrabold" style={{ color: finalConfig.color }}>
+                {finalConfig.label}
+              </h2>
+              <div
+                className="inline-block px-4 py-1.5 rounded-full font-mono text-sm font-semibold border"
+                style={{
+                  backgroundColor: `${finalConfig.color}20`,
+                  borderColor: `${finalConfig.color}50`,
+                  color: finalConfig.color,
+                }}
+              >
+                {finalPct}% Confidence
               </div>
+              {finalResult.signal.explanationCue && (
+                <p className="text-xs text-[#8C9AB5] max-w-md mx-auto pt-1">
+                  {finalResult.signal.explanationCue}
+                </p>
+              )}
             </GlassCard>
 
-            {/* Simple Distribution */}
+            {/* Real Emotion Distribution */}
             <GlassCard className="space-y-4">
               <h4 className="text-xs font-mono uppercase tracking-wider text-[#8C9AB5]">
                 Emotion Distribution
               </h4>
               <div className="space-y-3">
-                <div className="space-y-1.5">
-                  <div className="flex justify-between text-xs font-medium">
-                    <span className="text-[#F4F7FF]">😢 Sad</span>
-                    <span className="text-[#60A5FA] font-mono">78%</span>
-                  </div>
-                  <div className="h-1.5 bg-white/5 rounded-full overflow-hidden">
-                    <div className="h-full bg-[#60A5FA] rounded-full" style={{ width: '78%' }} />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="flex justify-between text-xs font-medium">
-                    <span className="text-[#F4F7FF]">😊 Happy</span>
-                    <span className="text-[#FCD34D] font-mono">18%</span>
-                  </div>
-                  <div className="h-1.5 bg-white/5 rounded-full overflow-hidden">
-                    <div className="h-full bg-[#FCD34D] rounded-full" style={{ width: '18%' }} />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="flex justify-between text-xs font-medium">
-                    <span className="text-[#F4F7FF]">😐 Neutral</span>
-                    <span className="text-[#94A3B8] font-mono">4%</span>
-                  </div>
-                  <div className="h-1.5 bg-white/5 rounded-full overflow-hidden">
-                    <div className="h-full bg-[#94A3B8] rounded-full" style={{ width: '4%' }} />
-                  </div>
-                </div>
+                {finalResult.topScores.map((item) => {
+                  const cfg = EMOTION_CONFIG[item.emotion];
+                  return (
+                    <div key={item.emotion} className="space-y-1.5">
+                      <div className="flex justify-between text-xs font-medium">
+                        <span className="text-[#F4F7FF]">
+                          {cfg.emoji} {cfg.label}
+                        </span>
+                        <span className="font-mono" style={{ color: cfg.color }}>
+                          {item.percentage}%
+                        </span>
+                      </div>
+                      <div className="h-1.5 bg-white/5 rounded-full overflow-hidden">
+                        <div
+                          className="h-full rounded-full transition-all duration-500"
+                          style={{
+                            width: `${item.percentage}%`,
+                            backgroundColor: cfg.color,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </GlassCard>
 

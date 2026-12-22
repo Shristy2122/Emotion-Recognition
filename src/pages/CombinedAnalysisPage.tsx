@@ -206,42 +206,21 @@ export const CombinedAnalysisPage: React.FC = () => {
 
   // Real-time microphone audio RMS & autocorrelation pitch analyzer
   useEffect(() => {
-    let sampleIntervalId: ReturnType<typeof setInterval> | undefined;
+    let animationFrameId: number | undefined;
     let cancelled = false;
     setMicStatus('connecting');
 
-    const resumeAudioOnGesture = () => {
-      if (audioContextRef.current && audioContextRef.current.state === 'suspended') {
-        audioContextRef.current.resume().catch(() => {});
-      }
-    };
-    window.addEventListener('pointerdown', resumeAudioOnGesture);
-    window.addEventListener('keydown', resumeAudioOnGesture);
-
-    const requestAudio = async (): Promise<MediaStream> => {
-      try {
-        return await navigator.mediaDevices.getUserMedia({
+    if (window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      navigator.mediaDevices
+        .getUserMedia({
           audio: {
             echoCancellation: true,
             noiseSuppression: true,
             autoGainControl: true,
           },
           video: false,
-        });
-      } catch (err) {
-        const name =
-          typeof err === 'object' && err !== null && 'name' in err
-            ? (err as { name: string }).name
-            : '';
-        if (name === 'OverconstrainedError' || name === 'ConstraintNotSatisfiedError' || name === 'TypeError') {
-          return navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-        }
-        throw err;
-      }
-    };
-
-    if (window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-      requestAudio()
+        })
+        .catch(() => navigator.mediaDevices.getUserMedia({ audio: true, video: false }))
         .then((stream) => {
           if (cancelled) {
             stream.getTracks().forEach((t) => t.stop());
@@ -249,7 +228,9 @@ export const CombinedAnalysisPage: React.FC = () => {
           }
           audioStreamRef.current = stream;
           setMicStatus('live');
-          const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
+          const AudioContextClass =
+            window.AudioContext ||
+            (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
           if (AudioContextClass) {
             const audioCtx = new AudioContextClass();
             audioContextRef.current = audioCtx;
@@ -262,35 +243,42 @@ export const CombinedAnalysisPage: React.FC = () => {
             source.connect(analyser);
 
             const timeData = new Float32Array(analyser.fftSize);
+            let lastAnalysisTs = 0;
 
-            sampleIntervalId = setInterval(() => {
-              const ctxState: AudioContextState = audioCtx.state;
-              if (cancelled || ctxState === 'closed') return;
-              if (ctxState === 'suspended') {
+            const checkAudio = (ts: number) => {
+              if (cancelled) return;
+              if (audioCtx.state === 'suspended') {
                 audioCtx.resume().catch(() => {});
               }
               analyser.getFloatTimeDomainData(timeData);
               const rms = computeRmsVolume(timeData);
               setLiveVolume(parseFloat(rms.toFixed(3)));
 
-              if (rms >= 0.006) {
-                const pitch = estimatePitchHz(timeData, audioCtx.sampleRate);
-                if (pitch > 0) {
-                  pitchHistoryRef.current = [...pitchHistoryRef.current.slice(-14), pitch];
-                }
-                const hist = pitchHistoryRef.current;
-                let pitchStd = 0;
-                if (hist.length > 1) {
-                  const mean = hist.reduce((a, b) => a + b, 0) / hist.length;
-                  pitchStd = Math.sqrt(
-                    hist.reduce((a, b) => a + (b - mean) ** 2, 0) / hist.length
-                  );
-                }
-                if (latestSignalsRef.current.text.primaryEmotion === 'neutral') {
-                  setVoiceSignal(analyzeAcousticsInRealTime(rms, pitch, pitchStd));
+              if (ts - lastAnalysisTs >= 140) {
+                lastAnalysisTs = ts;
+                if (rms >= 0.006) {
+                  const pitch = estimatePitchHz(timeData, audioCtx.sampleRate);
+                  if (pitch > 0) {
+                    pitchHistoryRef.current = [...pitchHistoryRef.current.slice(-14), pitch];
+                  }
+                  const hist = pitchHistoryRef.current;
+                  let pitchStd = 0;
+                  if (hist.length > 1) {
+                    const mean = hist.reduce((a, b) => a + b, 0) / hist.length;
+                    pitchStd = Math.sqrt(
+                      hist.reduce((a, b) => a + (b - mean) ** 2, 0) / hist.length
+                    );
+                  }
+                  if (latestSignalsRef.current.text.primaryEmotion === 'neutral') {
+                    setVoiceSignal(analyzeAcousticsInRealTime(rms, pitch, pitchStd));
+                  }
                 }
               }
-            }, 140);
+
+              animationFrameId = requestAnimationFrame(checkAudio);
+            };
+
+            animationFrameId = requestAnimationFrame(checkAudio);
           }
         })
         .catch((err) => {
@@ -328,8 +316,6 @@ export const CombinedAnalysisPage: React.FC = () => {
             setTranscript(combined);
             const analyzedText = analyzeTextInRealTime(combined);
             setTextSignal(analyzedText);
-            // If user clearly states an emotion aloud, reflect it in Voice immediately
-            // so higher/lower baseline voice pitch does not contradict spoken meaning
             if (analyzedText.primaryEmotion !== 'neutral') {
               setVoiceSignal({
                 ...analyzedText,
@@ -376,9 +362,7 @@ export const CombinedAnalysisPage: React.FC = () => {
 
     return () => {
       cancelled = true;
-      window.removeEventListener('pointerdown', resumeAudioOnGesture);
-      window.removeEventListener('keydown', resumeAudioOnGesture);
-      if (sampleIntervalId !== undefined) clearInterval(sampleIntervalId);
+      if (animationFrameId !== undefined) cancelAnimationFrame(animationFrameId);
       if (audioStreamRef.current) {
         audioStreamRef.current.getTracks().forEach((t) => t.stop());
         audioStreamRef.current = null;

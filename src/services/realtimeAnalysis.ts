@@ -390,88 +390,79 @@ export interface VoiceFrameSample {
 }
 
 /**
- * Classifies emotion from acoustic features (RMS volume, F0 pitch, and pitch variation).
- * Tuned for real browser microphone RMS levels (typically 0.006–0.25 with AGC enabled).
+ * Classifies emotion from acoustic features (RMS volume and pitch variability).
+ * Uses pitch *variation* rather than absolute Hz thresholds so higher-pitched voices
+ * (e.g., women or younger speakers) are not falsely classified as "Happy".
  */
 export function analyzeAcousticsInRealTime(
   volume: number,
   pitchHz: number,
   pitchStdHz = 0
 ): ModalitySignal {
-  const scores = createEmptyScores(0.05);
+  const scores = createEmptyScores(0.04);
 
   if (volume < 0.005) {
-    scores.neutral = 0.72;
-    scores.sad = 0.08;
-    scores.happy = 0.05;
+    scores.neutral = 0.76;
+    scores.sad = 0.07;
+    scores.happy = 0.04;
     scores.angry = 0.03;
     scores.fear = 0.03;
     scores.surprise = 0.03;
     scores.disgust = 0.02;
+  } else if (volume > 0.16) {
+    // Very loud vocal energy -> Angry / Intense
+    scores.angry = 0.58;
+    scores.surprise = 0.12;
+    scores.disgust = 0.08;
+    scores.fear = 0.07;
+    scores.neutral = 0.07;
+    scores.happy = 0.05;
+    scores.sad = 0.03;
+  } else if (pitchHz > 290 && pitchStdHz > 40 && volume >= 0.03) {
+    // Sudden sharp pitch spike + high variation -> Surprise
+    scores.surprise = 0.46;
+    scores.fear = 0.2;
+    scores.happy = 0.14;
+    scores.angry = 0.07;
+    scores.neutral = 0.07;
+    scores.sad = 0.04;
+    scores.disgust = 0.02;
+  } else if (volume >= 0.04 && pitchStdHz > 30) {
+    // Genuinely expressive, lively energy & pitch movement -> Happy / Excited
+    scores.happy = 0.46;
+    scores.surprise = 0.14;
+    scores.neutral = 0.2;
+    scores.fear = 0.06;
+    scores.angry = 0.06;
+    scores.sad = 0.05;
+    scores.disgust = 0.03;
+  } else if (volume < 0.032 && pitchStdHz < 22) {
+    // Quiet, soft energy with flat prosody -> Sad / Subdued (gender-neutral)
+    scores.sad = 0.46;
+    scores.neutral = 0.32;
+    scores.fear = 0.07;
+    scores.happy = 0.04;
+    scores.angry = 0.04;
+    scores.disgust = 0.04;
+    scores.surprise = 0.03;
+  } else if (pitchStdHz > 45 && volume >= 0.02 && volume <= 0.12) {
+    // Tremulous/high variability at moderate volume -> Fear / Tense
+    scores.fear = 0.38;
+    scores.surprise = 0.2;
+    scores.neutral = 0.16;
+    scores.sad = 0.1;
+    scores.happy = 0.07;
+    scores.angry = 0.06;
+    scores.disgust = 0.03;
   } else {
-    // High energy + loud vocalization -> Angry / Intense
-    if (volume > 0.14 && pitchHz > 180) {
-      scores.angry = 0.55;
-      scores.surprise = 0.16;
-      scores.happy = 0.12;
-      scores.fear = 0.07;
-      scores.neutral = 0.05;
-      scores.sad = 0.03;
-      scores.disgust = 0.02;
-    } else if (volume > 0.14) {
-      scores.angry = 0.62;
-      scores.disgust = 0.08;
-      scores.neutral = 0.09;
-      scores.fear = 0.07;
-      scores.happy = 0.06;
-      scores.surprise = 0.05;
-      scores.sad = 0.03;
-    } else if (pitchHz > 255) {
-      // Very high pitch spike
-      scores.surprise = 0.44;
-      scores.fear = 0.2;
-      scores.happy = 0.18;
-      scores.angry = 0.07;
-      scores.neutral = 0.06;
-      scores.sad = 0.03;
-      scores.disgust = 0.02;
-    } else if (pitchHz > 165 && pitchStdHz > 18 && volume >= 0.015) {
-      // Upbeat, pitch-varied voice
-      scores.happy = 0.52;
-      scores.surprise = 0.14;
-      scores.neutral = 0.16;
-      scores.angry = 0.06;
-      scores.fear = 0.05;
-      scores.sad = 0.05;
-      scores.disgust = 0.02;
-    } else if (volume < 0.028 && (pitchHz === 0 || pitchHz < 145)) {
-      // Quiet, low-energy, low-pitch speech
-      scores.sad = 0.48;
-      scores.neutral = 0.28;
-      scores.fear = 0.08;
-      scores.happy = 0.05;
-      scores.angry = 0.04;
-      scores.disgust = 0.04;
-      scores.surprise = 0.03;
-    } else if (pitchStdHz > 34 && volume >= 0.015 && volume <= 0.12) {
-      // High pitch variability at moderate energy
-      scores.fear = 0.34;
-      scores.surprise = 0.24;
-      scores.happy = 0.18;
-      scores.neutral = 0.1;
-      scores.sad = 0.06;
-      scores.angry = 0.05;
-      scores.disgust = 0.03;
-    } else {
-      // Calm, steady speaking voice
-      scores.neutral = 0.5;
-      scores.happy = 0.18;
-      scores.sad = 0.12;
-      scores.surprise = 0.06;
-      scores.fear = 0.05;
-      scores.angry = 0.05;
-      scores.disgust = 0.04;
-    }
+    // Calm, steady speaking voice -> Neutral (avoid guessing Happy on normal pitch)
+    scores.neutral = 0.56;
+    scores.sad = 0.14;
+    scores.happy = 0.1;
+    scores.surprise = 0.05;
+    scores.fear = 0.05;
+    scores.angry = 0.05;
+    scores.disgust = 0.05;
   }
 
   const sum = ALL_EMOTIONS.reduce((acc, e) => acc + scores[e], 0) || 1;
@@ -491,7 +482,7 @@ export function analyzeAcousticsInRealTime(
   return {
     modality: 'voice',
     primaryEmotion,
-    confidence: parseFloat(Math.min(0.92, Math.max(0.4, maxVal)).toFixed(3)),
+    confidence: parseFloat(Math.min(0.9, Math.max(0.4, maxVal)).toFixed(3)),
     scores,
     explanationCue: `Estimated vocal pitch (${pitchLabel}${variationNote}) and energy (${Math.round(
       Math.min(100, volume * 600)
@@ -549,13 +540,13 @@ export function summarizeVoiceSamples(
 
   const acousticSignal = analyzeAcousticsInRealTime(avgVolume, avgPitchHz, pitchStdHz);
 
-  // If live Speech-to-Text captured spoken words, blend acoustic tone (55%) + word cues (45%)
+  // Strongly prioritize clear spoken words when Speech-to-Text captures them
   let finalSignal = acousticSignal;
   const cleanTranscript = transcript?.trim() || '';
   if (cleanTranscript) {
     const textSignal = analyzeTextInRealTime(cleanTranscript);
     const hasEmotionalWords = textSignal.primaryEmotion !== 'neutral';
-    const textWeight = hasEmotionalWords ? 0.55 : 0.25;
+    const textWeight = hasEmotionalWords ? 0.82 : 0.3;
     const acousticWeight = 1 - textWeight;
 
     const blended = createEmptyScores(0);
@@ -614,7 +605,7 @@ export async function analyzeAudioFile(file: File): Promise<VoiceSummaryResult |
   const arrayBuffer = await file.arrayBuffer();
   const audioCtx = new AudioContextClass();
   try {
-    const audioBuffer = await audioCtx.decodeAudioData(arrayBuffer.slice(0));
+    const audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
     const len = audioBuffer.length;
     if (len === 0) return null;
 
@@ -689,13 +680,19 @@ export function synthesizeLiveMultimodalSession(
     compoundName = `${EMOTION_CONFIG[primaryEmotion].label} · ${EMOTION_CONFIG[secondaryEmotion].label}`;
   }
 
-  // Weighted fusion of full 7-emotion distributions
+  // Weighted fusion of full 7-emotion distributions (boost text when spoken words are clear)
+  const hasClearTextEmotion =
+    transcript.trim().length > 0 && text.primaryEmotion !== 'neutral';
+  const faceWeight = hasClearTextEmotion ? 0.35 : 0.45;
+  const voiceWeight = hasClearTextEmotion ? 0.2 : 0.25;
+  const textWeight = hasClearTextEmotion ? 0.45 : 0.3;
+
   const fusedScores = createEmptyScores(0);
   for (const emotion of ALL_EMOTIONS) {
     fusedScores[emotion] =
-      0.45 * (face.scores[emotion] ?? 0) +
-      0.25 * (voice.scores[emotion] ?? 0) +
-      0.3 * (text.scores[emotion] ?? 0);
+      faceWeight * (face.scores[emotion] ?? 0) +
+      voiceWeight * (voice.scores[emotion] ?? 0) +
+      textWeight * (text.scores[emotion] ?? 0);
   }
   const distribution = normalizePercentages(fusedScores);
 
@@ -704,7 +701,9 @@ export function synthesizeLiveMultimodalSession(
       0.98,
       Math.max(
         0.35,
-        (face.confidence * 0.45 + voice.confidence * 0.25 + text.confidence * 0.3) *
+        (face.confidence * faceWeight +
+          voice.confidence * voiceWeight +
+          text.confidence * textWeight) *
           (isAgreement ? 1.12 : 1)
       )
     ).toFixed(2)

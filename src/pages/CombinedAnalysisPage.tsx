@@ -286,7 +286,9 @@ export const CombinedAnalysisPage: React.FC = () => {
                     hist.reduce((a, b) => a + (b - mean) ** 2, 0) / hist.length
                   );
                 }
-                setVoiceSignal(analyzeAcousticsInRealTime(rms, pitch, pitchStd));
+                if (latestSignalsRef.current.text.primaryEmotion === 'neutral') {
+                  setVoiceSignal(analyzeAcousticsInRealTime(rms, pitch, pitchStd));
+                }
               }
             }, 140);
           }
@@ -324,7 +326,19 @@ export const CombinedAnalysisPage: React.FC = () => {
           const combined = `${finalText}${interimText}`.trim();
           if (combined) {
             setTranscript(combined);
-            setTextSignal(analyzeTextInRealTime(combined));
+            const analyzedText = analyzeTextInRealTime(combined);
+            setTextSignal(analyzedText);
+            // If user clearly states an emotion aloud, reflect it in Voice immediately
+            // so higher/lower baseline voice pitch does not contradict spoken meaning
+            if (analyzedText.primaryEmotion !== 'neutral') {
+              setVoiceSignal({
+                ...analyzedText,
+                modality: 'voice',
+                explanationCue: `Spoken words ("${combined.slice(0, 60)}") strongly indicate ${EMOTION_CONFIG[
+                  analyzedText.primaryEmotion
+                ].label.toLowerCase()}.`,
+              });
+            }
           }
         };
 

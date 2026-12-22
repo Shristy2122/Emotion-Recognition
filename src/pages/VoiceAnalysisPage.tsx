@@ -231,16 +231,14 @@ export const VoiceAnalysisPage: React.FC = () => {
     setIsConnecting(true);
 
     // Create & resume AudioContext synchronously inside user click gesture
-    let preCtx: AudioContext | null = null;
     try {
       const created = new AudioContextClass();
-      preCtx = created;
       audioCtxRef.current = created;
       if (created.state === 'suspended') {
         created.resume().catch(() => {});
       }
     } catch {
-      preCtx = null;
+      audioCtxRef.current = null;
     }
 
     try {
@@ -248,14 +246,18 @@ export const VoiceAnalysisPage: React.FC = () => {
 
       if (!sessionActiveRef.current) {
         stream.getTracks().forEach((t) => t.stop());
-        if (preCtx && preCtx.state !== 'closed') {
-          preCtx.close().catch(() => {});
+        if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
+          audioCtxRef.current.close().catch(() => {});
+          audioCtxRef.current = null;
         }
         return;
       }
 
-      const activeCtx: AudioContext =
-        preCtx && preCtx.state !== 'closed' ? preCtx : new AudioContextClass();
+      const existingCtx = audioCtxRef.current;
+      const activeCtx =
+        existingCtx && existingCtx.state !== 'closed'
+          ? existingCtx
+          : new AudioContextClass();
       audioCtxRef.current = activeCtx;
       if (activeCtx.state === 'suspended') {
         await activeCtx.resume().catch(() => {});

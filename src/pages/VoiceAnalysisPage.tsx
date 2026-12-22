@@ -18,11 +18,63 @@ import { analysisService } from '../services/analysisService';
 import { EMOTION_CONFIG } from '../utils/emotionColors';
 import { DetailedAnalysisResult } from '../types/emotion';
 
+function getMicErrorMessage(err: unknown): string {
+  if (!window.isSecureContext) {
+    return 'Microphone access requires HTTPS or localhost. Please open this app via https:// or http://localhost.';
+  }
+  const name =
+    typeof err === 'object' && err !== null && 'name' in err
+      ? (err as { name: string }).name
+      : '';
+  switch (name) {
+    case 'NotAllowedError':
+    case 'PermissionDeniedError':
+      return 'Microphone permission denied. Click the lock/mic icon in your browser address bar, allow microphone access, and try again.';
+    case 'NotFoundError':
+    case 'DevicesNotFoundError':
+      return 'No microphone device was found. Please connect a microphone or use Upload Audio.';
+    case 'NotReadableError':
+    case 'TrackStartError':
+      return 'Your microphone is already in use by another app or tab. Close it and try again.';
+    case 'SecurityError':
+      return 'Microphone access is blocked by browser security settings.';
+    default:
+      return name
+        ? `Could not access microphone (${name}). Please check permissions or use Upload Audio.`
+        : 'Could not access your microphone. Please allow microphone permission and try again.';
+  }
+}
+
+async function requestMicStream(): Promise<MediaStream> {
+  try {
+    return await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+      video: false,
+    });
+  } catch (err) {
+    const name =
+      typeof err === 'object' && err !== null && 'name' in err
+        ? (err as { name: string }).name
+        : '';
+    if (name === 'OverconstrainedError' || name === 'ConstraintNotSatisfiedError' || name === 'TypeError') {
+      return navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    }
+    throw err;
+  }
+}
+
 export const VoiceAnalysisPage: React.FC = () => {
   const [isRecording, setIsRecording] = useState(false);
+  const [isConnecting, setIsConnecting] = useState(false);
   const [isProcessingFile, setIsProcessingFile] = useState(false);
   const [duration, setDuration] = useState(0);
   const [liveLevel, setLiveLevel] = useState(0);
+  const [livePitch, setLivePitch] = useState(0);
+  const [liveTranscript, setLiveTranscript] = useState('');
   const [result, setResult] = useState<VoiceSummaryResult | null>(null);
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -30,16 +82,36 @@ export const VoiceAnalysisPage: React.FC = () => {
   const audioInputRef = useRef<HTMLInputElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
-  const rafRef = useRef<number | null>(null);
+  const sampleTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const recognitionRef = useRef<any>(null);
+  const sessionActiveRef = useRef(false);
   const samplesRef = useRef<VoiceFrameSample[]>([]);
+  const transcriptRef = useRef('');
 
   const stopMicCapture = () => {
-    if (rafRef.current !== null) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
+    sessionActiveRef.current = false;
+
+    if (sampleTimerRef.current !== null) {
+      clearInterval(sampleTimerRef.current);
+      sampleTimerRef.current = null;
+    }
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.onend = null;
+        recognitionRef.current.stop();
+      } catch {
+        // ignore
+      }
+      recognitionRef.current = null;
     }
     if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current.getTracks().forEach((t) => {
+        try {
+          t.stop();
+        } catch {
+          // ignore
+        }
+      });
       streamRef.current = null;
     }
     if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
@@ -47,6 +119,7 @@ export const VoiceAnalysisPage: React.FC = () => {
       audioCtxRef.current = null;
     }
     setLiveLevel(0);
+    setLivePitch(0);
   };
 
   useEffect(() => {
@@ -76,6 +149,7 @@ export const VoiceAnalysisPage: React.FC = () => {
       primaryEmotion: summary.signal.primaryEmotion,
       isCompound: false,
       confidence: summary.signal.confidence,
+      transcript: summary.transcript,
       distribution: getDistributionFromScores(summary.signal.scores),
       signals: { voice: summary.signal },
     };
@@ -83,31 +157,106 @@ export const VoiceAnalysisPage: React.FC = () => {
     analysisService.saveResult(record);
   };
 
+  const startSpeechRecognition = () => {
+    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRec) return;
+
+    try {
+      const recognition = new SpeechRec();
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.lang = 'en-US';
+
+      recognition.onresult = (event: any) => {
+        let finalText = '';
+        let interimText = '';
+        for (let i = 0; i < event.results.length; i++) {
+          const phrase = event.results[i][0].transcript;
+          if (event.results[i].isFinal) {
+            finalText += phrase + ' ';
+          } else {
+            interimText += phrase;
+          }
+        }
+        const combined = `${finalText}${interimText}`.trim();
+        if (combined) {
+          transcriptRef.current = combined;
+          setLiveTranscript(combined);
+        }
+      };
+
+      recognition.onerror = (e: any) => {
+        console.warn('Voice speech recognition status:', e);
+      };
+
+      recognition.onend = () => {
+        if (sessionActiveRef.current && recognitionRef.current === recognition) {
+          try {
+            recognition.start();
+          } catch {
+            // ignore restart error
+          }
+        }
+      };
+
+      recognition.start();
+      recognitionRef.current = recognition;
+    } catch (err) {
+      console.warn('Speech recognition could not start:', err);
+    }
+  };
+
   const handleStartRecording = async () => {
     setErrorMessage(null);
     setUploadedFileName(null);
+    setLiveTranscript('');
+    transcriptRef.current = '';
     samplesRef.current = [];
 
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
-      setErrorMessage(
-        'Microphone access requires HTTPS or localhost in a supported browser.'
-      );
+      setErrorMessage(getMicErrorMessage(null));
       return;
     }
 
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const AudioContextClass =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    const AudioContextClass =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
 
-      if (!AudioContextClass) {
+    if (!AudioContextClass) {
+      setErrorMessage('Web Audio API is not supported in this browser. Try Chrome, Edge, or Firefox.');
+      return;
+    }
+
+    sessionActiveRef.current = true;
+    setIsConnecting(true);
+
+    // Create & resume AudioContext synchronously inside user click gesture
+    let audioCtx: AudioContext | null = null;
+    try {
+      audioCtx = new AudioContextClass();
+      audioCtxRef.current = audioCtx;
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+    } catch {
+      audioCtx = null;
+    }
+
+    try {
+      const stream = await requestMicStream();
+
+      if (!sessionActiveRef.current) {
         stream.getTracks().forEach((t) => t.stop());
-        setErrorMessage('Web Audio API is not supported in this browser.');
+        if (audioCtx && audioCtx.state !== 'closed') {
+          audioCtx.close().catch(() => {});
+        }
         return;
       }
 
-      const audioCtx = new AudioContextClass();
+      if (!audioCtx || audioCtx.state === 'closed') {
+        audioCtx = new AudioContextClass();
+        audioCtxRef.current = audioCtx;
+      }
       if (audioCtx.state === 'suspended') {
         await audioCtx.resume().catch(() => {});
       }
@@ -119,43 +268,48 @@ export const VoiceAnalysisPage: React.FC = () => {
 
       const timeData = new Float32Array(analyser.fftSize);
       streamRef.current = stream;
-      audioCtxRef.current = audioCtx;
       setDuration(0);
+      setIsConnecting(false);
       setIsRecording(true);
 
-      let lastSampleTime = 0;
-      const captureLoop = (ts: number) => {
+      // Start live Speech-to-Text alongside acoustic analysis
+      startSpeechRecognition();
+
+      // Reliable interval sampling (~12.5 Hz) even if animation frames throttle
+      sampleTimerRef.current = setInterval(() => {
+        if (!sessionActiveRef.current || !audioCtx || audioCtx.state === 'closed') return;
         analyser.getFloatTimeDomainData(timeData);
         const volume = computeRmsVolume(timeData);
-        setLiveLevel(Math.min(1, volume * 4));
+        const pitchHz = volume >= 0.005 ? estimatePitchHz(timeData, audioCtx.sampleRate) : 0;
 
-        // Sample acoustics ~10 times per second
-        if (ts - lastSampleTime >= 100) {
-          lastSampleTime = ts;
-          const pitchHz = volume >= 0.02 ? estimatePitchHz(timeData, audioCtx.sampleRate) : 0;
-          samplesRef.current.push({ volume, pitchHz });
+        setLiveLevel(Math.min(1, volume * 8));
+        if (pitchHz > 0) {
+          setLivePitch(Math.round(pitchHz));
         }
 
-        rafRef.current = requestAnimationFrame(captureLoop);
-      };
-
-      rafRef.current = requestAnimationFrame(captureLoop);
+        samplesRef.current.push({ volume, pitchHz });
+      }, 80);
     } catch (err) {
       console.warn('Microphone access error:', err);
-      setErrorMessage(
-        'Could not access your microphone. Please allow microphone permission and try again.'
-      );
+      stopMicCapture();
+      setIsConnecting(false);
+      setIsRecording(false);
+      setErrorMessage(getMicErrorMessage(err));
     }
   };
 
   const handleStopAndAnalyze = () => {
+    const capturedSamples = [...samplesRef.current];
+    const capturedTranscript = transcriptRef.current;
+
+    setIsConnecting(false);
     setIsRecording(false);
     stopMicCapture();
 
-    const summary = summarizeVoiceSamples(samplesRef.current);
+    const summary = summarizeVoiceSamples(capturedSamples, capturedTranscript);
     if (!summary) {
       setErrorMessage(
-        'No clear speech was detected. Please speak into your microphone for a few seconds and try again.'
+        'No microphone sound was detected. Check that your microphone is not muted, speak clearly for 2–3 seconds, and try again (or use Upload Audio).'
       );
       return;
     }
@@ -165,7 +319,7 @@ export const VoiceAnalysisPage: React.FC = () => {
   };
 
   const handleToggleRecord = () => {
-    if (!isRecording) {
+    if (!isRecording && !isConnecting) {
       handleStartRecording();
     } else {
       handleStopAndAnalyze();
@@ -178,6 +332,7 @@ export const VoiceAnalysisPage: React.FC = () => {
     if (!file) return;
 
     stopMicCapture();
+    setIsConnecting(false);
     setIsRecording(false);
     setErrorMessage(null);
     setIsProcessingFile(true);
@@ -206,9 +361,12 @@ export const VoiceAnalysisPage: React.FC = () => {
   const handleReset = () => {
     stopMicCapture();
     setResult(null);
+    setIsConnecting(false);
     setIsRecording(false);
     setDuration(0);
     setUploadedFileName(null);
+    setLiveTranscript('');
+    transcriptRef.current = '';
     setErrorMessage(null);
     samplesRef.current = [];
   };
@@ -226,7 +384,7 @@ export const VoiceAnalysisPage: React.FC = () => {
     <PageContainer
       tagline="Single Modality"
       title="Voice Analysis"
-      subtitle="Real-time microphone pitch & energy analysis (works on uploaded audio too)."
+      subtitle="Real-time microphone pitch, energy, and spoken-word emotion analysis."
       maxWidth="max-w-4xl"
     >
       <div className="space-y-6">
@@ -252,21 +410,38 @@ export const VoiceAnalysisPage: React.FC = () => {
               )}
             </div>
 
-            {/* Waveform Visualization */}
-            <Waveform isRecording={isRecording} />
+            {/* Live Reactive Waveform Visualization */}
+            <Waveform isRecording={isRecording} level={isRecording ? liveLevel : undefined} />
 
-            {/* Live Input Level Bar */}
+            {/* Live Acoustic Telemetry */}
             {isRecording && (
-              <div className="max-w-xs mx-auto space-y-1">
+              <div className="max-w-sm mx-auto space-y-2.5">
                 <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
                   <div
                     className="h-full rounded-full bg-gradient-to-r from-[#4F8CFF] to-[#49D6FF] transition-all duration-75"
                     style={{ width: `${Math.round(liveLevel * 100)}%` }}
                   />
                 </div>
-                <span className="text-[10px] font-mono text-[#8C9AB5]">
-                  Live mic energy: {Math.round(liveLevel * 100)}%
-                </span>
+                <div className="flex items-center justify-between text-[11px] font-mono text-[#8C9AB5]">
+                  <span>
+                    Mic level:{' '}
+                    <strong className="text-[#49D6FF]">{Math.round(liveLevel * 100)}%</strong>
+                  </span>
+                  <span>
+                    Pitch:{' '}
+                    <strong className="text-[#F4F7FF]">
+                      {livePitch > 0 ? `${livePitch} Hz` : '—'}
+                    </strong>
+                  </span>
+                </div>
+                {liveTranscript && (
+                  <p className="text-xs text-[#F4F7FF] bg-white/[0.04] border border-white/10 rounded-xl px-3 py-2 text-left">
+                    <span className="text-[10px] font-mono uppercase text-[#49D6FF] block mb-0.5">
+                      Heard:
+                    </span>
+                    "{liveTranscript}"
+                  </p>
+                )}
               </div>
             )}
 
@@ -276,10 +451,12 @@ export const VoiceAnalysisPage: React.FC = () => {
                 {formatDuration(duration)}
               </span>
               <p className="text-xs font-mono text-[#8C9AB5]">
-                {isProcessingFile
+                {isConnecting
+                  ? 'Requesting microphone permission...'
+                  : isProcessingFile
                   ? 'Decoding & analyzing audio file...'
                   : isRecording
-                  ? 'Listening... speak naturally, then stop to analyze'
+                  ? 'Listening... speak naturally, then click Stop & Analyze'
                   : 'Ready to record'}
               </p>
             </div>
@@ -301,7 +478,11 @@ export const VoiceAnalysisPage: React.FC = () => {
                 disabled={isProcessingFile}
                 className="gap-2 shadow-glow-sm"
               >
-                {isRecording ? (
+                {isConnecting ? (
+                  <>
+                    <RefreshCw size={16} className="animate-spin" /> Connecting Mic...
+                  </>
+                ) : isRecording ? (
                   <>
                     <Square size={16} className="text-[#F87171]" /> Stop & Analyze
                   </>
@@ -315,7 +496,7 @@ export const VoiceAnalysisPage: React.FC = () => {
                 variant="ghost"
                 size="lg"
                 className="gap-2"
-                disabled={isRecording || isProcessingFile}
+                disabled={isRecording || isConnecting || isProcessingFile}
                 onClick={() => audioInputRef.current?.click()}
               >
                 <Upload size={16} /> Upload Audio
@@ -349,6 +530,11 @@ export const VoiceAnalysisPage: React.FC = () => {
               >
                 {Math.round(result.signal.confidence * 100)}% Confidence
               </div>
+              {result.transcript && (
+                <p className="text-xs text-[#F4F7FF] max-w-md mx-auto pt-1">
+                  "{result.transcript}"
+                </p>
+              )}
               <div className="flex flex-wrap items-center justify-center gap-4 pt-2 text-[11px] font-mono text-[#8C9AB5]">
                 <span>
                   Avg Pitch:{' '}
@@ -367,10 +553,15 @@ export const VoiceAnalysisPage: React.FC = () => {
                 <span>
                   Energy:{' '}
                   <strong className="text-[#F4F7FF]">
-                    {Math.round(Math.min(100, result.avgVolume * 300))}%
+                    {Math.round(Math.min(100, result.avgVolume * 600))}%
                   </strong>
                 </span>
               </div>
+              {result.signal.explanationCue && (
+                <p className="text-xs text-[#8C9AB5] max-w-lg mx-auto">
+                  {result.signal.explanationCue}
+                </p>
+              )}
             </GlassCard>
 
             {/* Real Distribution */}

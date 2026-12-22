@@ -58,6 +58,7 @@ export const CombinedAnalysisPage: React.FC = () => {
   const [cameraStatus, setCameraStatus] = useState<CameraStatus>('idle');
   const [micStatus, setMicStatus] = useState<'connecting' | 'live' | 'unavailable'>('connecting');
   const [speechStatus, setSpeechStatus] = useState<'listening' | 'unsupported' | 'error'>('listening');
+  const [micRetryCount, setMicRetryCount] = useState(0);
 
   const audioContextRef = useRef<AudioContext | null>(null);
   const audioStreamRef = useRef<MediaStream | null>(null);
@@ -205,12 +206,42 @@ export const CombinedAnalysisPage: React.FC = () => {
 
   // Real-time microphone audio RMS & autocorrelation pitch analyzer
   useEffect(() => {
-    let animationFrameId: number | undefined;
+    let sampleIntervalId: ReturnType<typeof setInterval> | undefined;
     let cancelled = false;
+    setMicStatus('connecting');
+
+    const resumeAudioOnGesture = () => {
+      if (audioContextRef.current && audioContextRef.current.state === 'suspended') {
+        audioContextRef.current.resume().catch(() => {});
+      }
+    };
+    window.addEventListener('pointerdown', resumeAudioOnGesture);
+    window.addEventListener('keydown', resumeAudioOnGesture);
+
+    const requestAudio = async (): Promise<MediaStream> => {
+      try {
+        return await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+          video: false,
+        });
+      } catch (err) {
+        const name =
+          typeof err === 'object' && err !== null && 'name' in err
+            ? (err as { name: string }).name
+            : '';
+        if (name === 'OverconstrainedError' || name === 'ConstraintNotSatisfiedError' || name === 'TypeError') {
+          return navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        }
+        throw err;
+      }
+    };
 
     if (window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-      navigator.mediaDevices
-        .getUserMedia({ audio: true })
+      requestAudio()
         .then((stream) => {
           if (cancelled) {
             stream.getTracks().forEach((t) => t.stop());
@@ -231,37 +262,32 @@ export const CombinedAnalysisPage: React.FC = () => {
             source.connect(analyser);
 
             const timeData = new Float32Array(analyser.fftSize);
-            let lastAnalysisTs = 0;
 
-            const checkAudio = (ts: number) => {
-              if (cancelled) return;
+            sampleIntervalId = setInterval(() => {
+              if (cancelled || audioCtx.state === 'closed') return;
+              if (audioCtx.state === 'suspended') {
+                audioCtx.resume().catch(() => {});
+              }
               analyser.getFloatTimeDomainData(timeData);
               const rms = computeRmsVolume(timeData);
               setLiveVolume(parseFloat(rms.toFixed(3)));
 
-              if (ts - lastAnalysisTs >= 180) {
-                lastAnalysisTs = ts;
-                if (rms >= 0.025) {
-                  const pitch = estimatePitchHz(timeData, audioCtx.sampleRate);
-                  if (pitch > 0) {
-                    pitchHistoryRef.current = [...pitchHistoryRef.current.slice(-14), pitch];
-                  }
-                  const hist = pitchHistoryRef.current;
-                  let pitchStd = 0;
-                  if (hist.length > 1) {
-                    const mean = hist.reduce((a, b) => a + b, 0) / hist.length;
-                    pitchStd = Math.sqrt(
-                      hist.reduce((a, b) => a + (b - mean) ** 2, 0) / hist.length
-                    );
-                  }
-                  setVoiceSignal(analyzeAcousticsInRealTime(rms, pitch, pitchStd));
+              if (rms >= 0.006) {
+                const pitch = estimatePitchHz(timeData, audioCtx.sampleRate);
+                if (pitch > 0) {
+                  pitchHistoryRef.current = [...pitchHistoryRef.current.slice(-14), pitch];
                 }
+                const hist = pitchHistoryRef.current;
+                let pitchStd = 0;
+                if (hist.length > 1) {
+                  const mean = hist.reduce((a, b) => a + b, 0) / hist.length;
+                  pitchStd = Math.sqrt(
+                    hist.reduce((a, b) => a + (b - mean) ** 2, 0) / hist.length
+                  );
+                }
+                setVoiceSignal(analyzeAcousticsInRealTime(rms, pitch, pitchStd));
               }
-
-              animationFrameId = requestAnimationFrame(checkAudio);
-            };
-
-            animationFrameId = requestAnimationFrame(checkAudio);
+            }, 140);
           }
         })
         .catch((err) => {
@@ -273,7 +299,7 @@ export const CombinedAnalysisPage: React.FC = () => {
       setMicStatus('unavailable');
     }
 
-    // Real-time Speech-to-Text via Web Speech API
+    // Real-time Speech-to-Text via Web Speech API (with auto-restart on silence end)
     const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (SpeechRec) {
       try {
@@ -281,6 +307,7 @@ export const CombinedAnalysisPage: React.FC = () => {
         recognition.continuous = true;
         recognition.interimResults = true;
         recognition.lang = 'en-US';
+        setSpeechStatus('listening');
 
         recognition.onresult = (event: any) => {
           let finalText = '';
@@ -312,6 +339,16 @@ export const CombinedAnalysisPage: React.FC = () => {
           }
         };
 
+        recognition.onend = () => {
+          if (!cancelled && recognitionRef.current === recognition) {
+            try {
+              recognition.start();
+            } catch {
+              // ignore restart race
+            }
+          }
+        };
+
         recognition.start();
         recognitionRef.current = recognition;
       } catch (err) {
@@ -324,7 +361,9 @@ export const CombinedAnalysisPage: React.FC = () => {
 
     return () => {
       cancelled = true;
-      if (animationFrameId !== undefined) cancelAnimationFrame(animationFrameId);
+      window.removeEventListener('pointerdown', resumeAudioOnGesture);
+      window.removeEventListener('keydown', resumeAudioOnGesture);
+      if (sampleIntervalId !== undefined) clearInterval(sampleIntervalId);
       if (audioStreamRef.current) {
         audioStreamRef.current.getTracks().forEach((t) => t.stop());
         audioStreamRef.current = null;
@@ -335,6 +374,7 @@ export const CombinedAnalysisPage: React.FC = () => {
       }
       if (recognitionRef.current) {
         try {
+          recognitionRef.current.onend = null;
           recognitionRef.current.stop();
         } catch {
           // ignore
@@ -342,7 +382,7 @@ export const CombinedAnalysisPage: React.FC = () => {
         recognitionRef.current = null;
       }
     };
-  }, []);
+  }, [micRetryCount]);
 
   const handleManualFaceOverride = (emotion: EmotionType) => {
     setAutoFaceEnabled(false);
@@ -533,14 +573,20 @@ export const CombinedAnalysisPage: React.FC = () => {
                   <span className="text-[#4ADE80] font-mono text-[11px] flex items-center gap-1">
                     <Volume2
                       size={12}
-                      className={liveVolume > 0.03 ? 'animate-pulse text-[#49D6FF]' : ''}
+                      className={liveVolume >= 0.006 ? 'animate-pulse text-[#49D6FF]' : ''}
                     />
-                    Mic Live
+                    {Math.round(Math.min(100, liveVolume * 600))}%
                   </span>
                 ) : micStatus === 'connecting' ? (
                   <span className="text-[#FCD34D] font-mono text-[11px]">Connecting...</span>
                 ) : (
-                  <span className="text-[#F87171] font-mono text-[11px]">Unavailable</span>
+                  <button
+                    type="button"
+                    onClick={() => setMicRetryCount((c) => c + 1)}
+                    className="text-[#F87171] hover:underline font-mono text-[11px] cursor-pointer"
+                  >
+                    Retry Mic
+                  </button>
                 )}
               </div>
 

@@ -321,45 +321,56 @@ export function analyzeTextInRealTime(text: string): ModalitySignal {
 }
 
 /**
- * Estimate fundamental vocal pitch (F0) in Hz using time-domain autocorrelation.
+ * Estimate fundamental vocal pitch (F0) in Hz using normalized autocorrelation.
  * Much more accurate for human speech than picking a single FFT magnitude bin.
  */
 export function estimatePitchHz(buffer: Float32Array, sampleRate: number): number {
   const size = buffer.length;
-  let rms = 0;
+  const rms = computeRmsVolume(buffer);
+  if (rms < 0.005) return 0; // silence / noise floor
+
+  // Remove DC offset so laptop mic bias doesn't skew autocorrelation
+  let mean = 0;
   for (let i = 0; i < size; i++) {
-    rms += buffer[i] * buffer[i];
+    mean += buffer[i];
   }
-  rms = Math.sqrt(rms / size);
-  if (rms < 0.015) return 0; // silence / low noise floor
+  mean /= size;
 
   // Human speech fundamental frequency range: 75 Hz to 400 Hz
   const minLag = Math.floor(sampleRate / 400);
   const maxLag = Math.min(Math.floor(sampleRate / 75), Math.floor(size / 2));
+  const windowLen = size - maxLag;
+  if (windowLen <= 0) return 0;
 
-  let bestLag = -1;
-  let bestCorr = 0;
   let energy0 = 0;
-
-  for (let i = 0; i < size - maxLag; i++) {
-    energy0 += buffer[i] * buffer[i];
+  for (let i = 0; i < windowLen; i++) {
+    const v = buffer[i] - mean;
+    energy0 += v * v;
   }
   if (energy0 <= 0) return 0;
 
+  let bestLag = -1;
+  let bestCorr = 0;
+
   for (let lag = minLag; lag <= maxLag; lag++) {
     let corr = 0;
-    for (let i = 0; i < size - maxLag; i++) {
-      corr += buffer[i] * buffer[i + lag];
+    let energyLag = 0;
+    for (let i = 0; i < windowLen; i++) {
+      const a = buffer[i] - mean;
+      const b = buffer[i + lag] - mean;
+      corr += a * b;
+      energyLag += b * b;
     }
-    const normalizedCorr = corr / energy0;
+    const denom = Math.sqrt(energy0 * energyLag);
+    const normalizedCorr = denom > 0 ? corr / denom : 0;
     if (normalizedCorr > bestCorr) {
       bestCorr = normalizedCorr;
       bestLag = lag;
     }
   }
 
-  // Require reasonable periodicity to reject broadband noise / consonants
-  if (bestLag > 0 && bestCorr > 0.35) {
+  // Accept periodic voiced frames while rejecting broadband noise
+  if (bestLag > 0 && bestCorr > 0.28) {
     return sampleRate / bestLag;
   }
   return 0;
@@ -380,6 +391,7 @@ export interface VoiceFrameSample {
 
 /**
  * Classifies emotion from acoustic features (RMS volume, F0 pitch, and pitch variation).
+ * Tuned for real browser microphone RMS levels (typically 0.006–0.25 with AGC enabled).
  */
 export function analyzeAcousticsInRealTime(
   volume: number,
@@ -388,7 +400,7 @@ export function analyzeAcousticsInRealTime(
 ): ModalitySignal {
   const scores = createEmptyScores(0.05);
 
-  if (volume < 0.02) {
+  if (volume < 0.005) {
     scores.neutral = 0.72;
     scores.sad = 0.08;
     scores.happy = 0.05;
@@ -397,8 +409,8 @@ export function analyzeAcousticsInRealTime(
     scores.surprise = 0.03;
     scores.disgust = 0.02;
   } else {
-    // High energy + elevated/loud vocalization -> Angry vs Excited/Happy
-    if (volume > 0.22 && pitchHz > 180) {
+    // High energy + loud vocalization -> Angry / Intense
+    if (volume > 0.14 && pitchHz > 180) {
       scores.angry = 0.55;
       scores.surprise = 0.16;
       scores.happy = 0.12;
@@ -406,7 +418,7 @@ export function analyzeAcousticsInRealTime(
       scores.neutral = 0.05;
       scores.sad = 0.03;
       scores.disgust = 0.02;
-    } else if (volume > 0.22) {
+    } else if (volume > 0.14) {
       scores.angry = 0.62;
       scores.disgust = 0.08;
       scores.neutral = 0.09;
@@ -414,7 +426,7 @@ export function analyzeAcousticsInRealTime(
       scores.happy = 0.06;
       scores.surprise = 0.05;
       scores.sad = 0.03;
-    } else if (pitchHz > 265) {
+    } else if (pitchHz > 255) {
       // Very high pitch spike
       scores.surprise = 0.44;
       scores.fear = 0.2;
@@ -423,7 +435,7 @@ export function analyzeAcousticsInRealTime(
       scores.neutral = 0.06;
       scores.sad = 0.03;
       scores.disgust = 0.02;
-    } else if (pitchHz > 175 && pitchStdHz > 22 && volume >= 0.05) {
+    } else if (pitchHz > 165 && pitchStdHz > 18 && volume >= 0.015) {
       // Upbeat, pitch-varied voice
       scores.happy = 0.52;
       scores.surprise = 0.14;
@@ -432,7 +444,7 @@ export function analyzeAcousticsInRealTime(
       scores.fear = 0.05;
       scores.sad = 0.05;
       scores.disgust = 0.02;
-    } else if (volume < 0.06 && (pitchHz === 0 || pitchHz < 145)) {
+    } else if (volume < 0.028 && (pitchHz === 0 || pitchHz < 145)) {
       // Quiet, low-energy, low-pitch speech
       scores.sad = 0.48;
       scores.neutral = 0.28;
@@ -441,7 +453,7 @@ export function analyzeAcousticsInRealTime(
       scores.angry = 0.04;
       scores.disgust = 0.04;
       scores.surprise = 0.03;
-    } else if (pitchStdHz > 38 && volume >= 0.04 && volume <= 0.18) {
+    } else if (pitchStdHz > 34 && volume >= 0.015 && volume <= 0.12) {
       // High pitch variability at moderate energy
       scores.fear = 0.34;
       scores.surprise = 0.24;
@@ -482,7 +494,7 @@ export function analyzeAcousticsInRealTime(
     confidence: parseFloat(Math.min(0.92, Math.max(0.4, maxVal)).toFixed(3)),
     scores,
     explanationCue: `Estimated vocal pitch (${pitchLabel}${variationNote}) and energy (${Math.round(
-      Math.min(100, volume * 300)
+      Math.min(100, volume * 600)
     )}%) reflect a ${EMOTION_CONFIG[primaryEmotion].label.toLowerCase()} tone.`,
   };
 }
@@ -493,15 +505,32 @@ export interface VoiceSummaryResult {
   avgPitchHz: number;
   pitchStdHz: number;
   voicedFrameCount: number;
+  transcript?: string;
 }
 
 /**
  * Summarizes an array of live or decoded audio frames into a single voice emotion prediction.
+ * Uses adaptive thresholding so quieter laptop microphones are still analyzed accurately.
  */
-export function summarizeVoiceSamples(samples: VoiceFrameSample[]): VoiceSummaryResult | null {
-  const active = samples.filter((s) => s.volume >= 0.02);
-  if (active.length === 0) {
+export function summarizeVoiceSamples(
+  samples: VoiceFrameSample[],
+  transcript?: string
+): VoiceSummaryResult | null {
+  if (samples.length === 0) return null;
+
+  const peakVolume = samples.reduce((m, s) => (s.volume > m ? s.volume : m), 0);
+  if (peakVolume < 0.002 && !(transcript && transcript.trim())) {
     return null;
+  }
+
+  // Prefer frames above 0.006; for quiet microphones fall back to top active frames
+  let active = samples.filter((s) => s.volume >= 0.006);
+  if (active.length === 0 && peakVolume >= 0.002) {
+    const adaptiveFloor = Math.max(0.0015, peakVolume * 0.35);
+    active = samples.filter((s) => s.volume >= adaptiveFloor);
+  }
+  if (active.length === 0) {
+    active = samples;
   }
 
   const avgVolume = active.reduce((acc, s) => acc + s.volume, 0) / active.length;
@@ -518,14 +547,56 @@ export function summarizeVoiceSamples(samples: VoiceFrameSample[]): VoiceSummary
     pitchStdHz = Math.sqrt(variance);
   }
 
-  const signal = analyzeAcousticsInRealTime(avgVolume, avgPitchHz, pitchStdHz);
+  const acousticSignal = analyzeAcousticsInRealTime(avgVolume, avgPitchHz, pitchStdHz);
+
+  // If live Speech-to-Text captured spoken words, blend acoustic tone (55%) + word cues (45%)
+  let finalSignal = acousticSignal;
+  const cleanTranscript = transcript?.trim() || '';
+  if (cleanTranscript) {
+    const textSignal = analyzeTextInRealTime(cleanTranscript);
+    const hasEmotionalWords = textSignal.primaryEmotion !== 'neutral';
+    const textWeight = hasEmotionalWords ? 0.55 : 0.25;
+    const acousticWeight = 1 - textWeight;
+
+    const blended = createEmptyScores(0);
+    let sum = 0;
+    for (const emotion of ALL_EMOTIONS) {
+      blended[emotion] =
+        acousticWeight * (acousticSignal.scores[emotion] ?? 0) +
+        textWeight * (textSignal.scores[emotion] ?? 0);
+      sum += blended[emotion];
+    }
+
+    let primaryEmotion: EmotionType = 'neutral';
+    let maxVal = -1;
+    for (const emotion of ALL_EMOTIONS) {
+      blended[emotion] = parseFloat((blended[emotion] / (sum || 1)).toFixed(3));
+      if (blended[emotion] > maxVal) {
+        maxVal = blended[emotion];
+        primaryEmotion = emotion;
+      }
+    }
+
+    finalSignal = {
+      modality: 'voice',
+      primaryEmotion,
+      confidence: parseFloat(Math.min(0.95, Math.max(0.45, maxVal)).toFixed(3)),
+      scores: blended,
+      explanationCue: `Combined vocal acoustics (${EMOTION_CONFIG[
+        acousticSignal.primaryEmotion
+      ].label.toLowerCase()}, ${
+        avgPitchHz > 0 ? `${Math.round(avgPitchHz)} Hz` : 'unvoiced'
+      }) with spoken words ("${cleanTranscript.slice(0, 60)}").`,
+    };
+  }
 
   return {
-    signal,
+    signal: finalSignal,
     avgVolume,
     avgPitchHz,
     pitchStdHz,
     voicedFrameCount: voiced.length,
+    transcript: cleanTranscript || undefined,
   };
 }
 
@@ -543,16 +614,28 @@ export async function analyzeAudioFile(file: File): Promise<VoiceSummaryResult |
   const arrayBuffer = await file.arrayBuffer();
   const audioCtx = new AudioContextClass();
   try {
-    const audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
-    const channelData = audioBuffer.getChannelData(0);
-    const frameSize = 2048;
-    const hopSize = Math.max(frameSize, Math.floor(channelData.length / 120));
+    const audioBuffer = await audioCtx.decodeAudioData(arrayBuffer.slice(0));
+    const len = audioBuffer.length;
+    if (len === 0) return null;
+
+    // Mix down multi-channel audio to mono for accurate energy/pitch extraction
+    const mono = new Float32Array(len);
+    const numChannels = audioBuffer.numberOfChannels;
+    for (let ch = 0; ch < numChannels; ch++) {
+      const chData = audioBuffer.getChannelData(ch);
+      for (let i = 0; i < len; i++) {
+        mono[i] += chData[i] / numChannels;
+      }
+    }
+
+    const frameSize = Math.min(2048, len);
+    const hopSize = Math.max(256, Math.min(frameSize, Math.floor(len / 120) || frameSize));
     const samples: VoiceFrameSample[] = [];
 
-    for (let i = 0; i + frameSize <= channelData.length; i += hopSize) {
-      const slice = channelData.subarray(i, i + frameSize);
+    for (let i = 0; i + frameSize <= len; i += hopSize) {
+      const slice = mono.subarray(i, i + frameSize);
       const volume = computeRmsVolume(slice);
-      const pitchHz = volume >= 0.02 ? estimatePitchHz(slice, audioBuffer.sampleRate) : 0;
+      const pitchHz = volume >= 0.005 ? estimatePitchHz(slice, audioBuffer.sampleRate) : 0;
       samples.push({ volume, pitchHz });
     }
 

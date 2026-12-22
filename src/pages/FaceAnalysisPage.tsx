@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, RefreshCw, Upload, Sparkles, Camera } from 'lucide-react';
 import { PageContainer } from '../components/PageContainer';
@@ -12,6 +12,15 @@ export const FaceAnalysisPage: React.FC = () => {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analyzed, setAnalyzed] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const analyzeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (analyzeTimeoutRef.current) {
+        clearTimeout(analyzeTimeoutRef.current);
+      }
+    };
+  }, []);
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -23,6 +32,8 @@ export const FaceAnalysisPage: React.FC = () => {
       };
       reader.readAsDataURL(file);
     }
+    // Reset input so selecting the same file again still triggers onChange
+    e.target.value = '';
   };
 
   const handleTriggerUpload = () => {
@@ -36,7 +47,10 @@ export const FaceAnalysisPage: React.FC = () => {
 
   const handleAnalyze = () => {
     setIsAnalyzing(true);
-    setTimeout(() => {
+    if (analyzeTimeoutRef.current) {
+      clearTimeout(analyzeTimeoutRef.current);
+    }
+    analyzeTimeoutRef.current = setTimeout(() => {
       setIsAnalyzing(false);
       setAnalyzed(true);
     }, 1200);

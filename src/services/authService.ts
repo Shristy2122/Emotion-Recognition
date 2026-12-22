@@ -33,7 +33,11 @@ export const authService = {
       // ignore
     }
     // Initialize default seed
-    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify([DEFAULT_USER]));
+    try {
+      localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify([DEFAULT_USER]));
+    } catch {
+      // ignore storage errors
+    }
     return [DEFAULT_USER];
   },
 
@@ -142,7 +146,7 @@ export const authService = {
 
     // Update current session if matching
     const current = this.getCurrentUser();
-    if (current && current.email.toLowerCase() === email.toLowerCase()) {
+    if (current && current.email.trim().toLowerCase() === email.trim().toLowerCase()) {
       current.password = newPassword;
       this.setCurrentUser(current);
     }

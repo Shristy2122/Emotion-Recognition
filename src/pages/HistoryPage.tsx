@@ -58,7 +58,12 @@ export const HistoryPage: React.FC = () => {
             const secondaryConfig = item.secondaryEmotion ? EMOTION_CONFIG[item.secondaryEmotion] : null;
 
             return (
-              <Link key={item.id} to="/result" className="block group">
+              <Link
+                key={item.id}
+                to="/result"
+                onClick={() => analysisService.setCurrentResult(item)}
+                className="block group"
+              >
                 <GlassCard
                   hoverEffect
                   className="flex flex-col sm:flex-row sm:items-center justify-between gap-6 p-6"

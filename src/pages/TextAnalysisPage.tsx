@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, RefreshCw, Sparkles } from 'lucide-react';
 import { PageContainer } from '../components/PageContainer';
@@ -9,11 +9,23 @@ export const TextAnalysisPage: React.FC = () => {
   const [text, setText] = useState('');
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analyzed, setAnalyzed] = useState(false);
+  const analyzeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (analyzeTimeoutRef.current) {
+        clearTimeout(analyzeTimeoutRef.current);
+      }
+    };
+  }, []);
 
   const handleAnalyze = () => {
     if (!text.trim()) return;
     setIsAnalyzing(true);
-    setTimeout(() => {
+    if (analyzeTimeoutRef.current) {
+      clearTimeout(analyzeTimeoutRef.current);
+    }
+    analyzeTimeoutRef.current = setTimeout(() => {
       setIsAnalyzing(false);
       setAnalyzed(true);
     }, 1000);

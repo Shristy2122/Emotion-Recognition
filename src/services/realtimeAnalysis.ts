@@ -41,8 +41,8 @@ const EMOTION_LEXICON: Record<EmotionType, string[]> = {
  * Real-time text sentiment & emotion extractor
  */
 export function analyzeTextInRealTime(text: string): ModalitySignal {
-  const clean = text.toLowerCase();
-  const words = clean.split(/\s+/);
+  const clean = text.toLowerCase().replace(/[^a-z\s]/g, ' ');
+  const words = clean.split(/\s+/).filter(Boolean);
 
   const scores: Record<EmotionType, number> = {
     happy: 0.05,
@@ -54,10 +54,10 @@ export function analyzeTextInRealTime(text: string): ModalitySignal {
     neutral: 0.2,
   };
 
-  // Count keyword occurrences
+  // Count exact keyword occurrences
   for (const word of words) {
     for (const [emotion, keywords] of Object.entries(EMOTION_LEXICON) as [EmotionType, string[]][]) {
-      if (keywords.some((k) => word.includes(k))) {
+      if (keywords.includes(word)) {
         scores[emotion] += 0.35;
       }
     }
@@ -99,14 +99,14 @@ export function analyzeAcousticsInRealTime(volume: number, pitchHz: number): Mod
   let primaryEmotion: EmotionType = 'happy';
   let confidence = 0.78;
 
-  // Higher vocal energy (>0.12) and elevated pitch (>200Hz) indicate happiness / positive excitement
-  if (volume > 0.08 && pitchHz > 170) {
-    primaryEmotion = 'happy';
-    confidence = Math.min(0.92, 0.72 + volume * 0.5);
-  } else if (volume > 0.3) {
-    // Extremely loud speech indicates anger
+  // Extremely loud speech indicates anger (must be checked before happy threshold)
+  if (volume > 0.3) {
     primaryEmotion = 'angry';
     confidence = 0.84;
+  } else if (volume > 0.08 && pitchHz > 170) {
+    // Higher vocal energy and elevated pitch indicate happiness / positive excitement
+    primaryEmotion = 'happy';
+    confidence = Math.min(0.92, 0.72 + volume * 0.5);
   } else if (volume < 0.04 && pitchHz < 140) {
     // Very quiet, low frequency voice indicates sadness
     primaryEmotion = 'sad';
@@ -164,14 +164,22 @@ export function synthesizeLiveMultimodalSession(
     isCompound = false;
     compoundName = EMOTION_CONFIG[primaryEmotion].label;
   } else {
-    // Check dominant pair
+    // Check dominant pair across all three modalities
     isCompound = true;
     if (face.primaryEmotion === text.primaryEmotion) {
       primaryEmotion = face.primaryEmotion;
       secondaryEmotion = voice.primaryEmotion;
-    } else {
+    } else if (voice.primaryEmotion === text.primaryEmotion) {
+      primaryEmotion = voice.primaryEmotion;
+      secondaryEmotion = face.primaryEmotion;
+    } else if (face.primaryEmotion === voice.primaryEmotion) {
       primaryEmotion = face.primaryEmotion;
-      secondaryEmotion = voice.primaryEmotion;
+      secondaryEmotion = text.primaryEmotion;
+    } else {
+      // All three differ: pick the two highest-confidence modalities
+      const sorted = [face, voice, text].sort((a, b) => b.confidence - a.confidence);
+      primaryEmotion = sorted[0].primaryEmotion;
+      secondaryEmotion = sorted[1].primaryEmotion;
     }
     compoundName = `${EMOTION_CONFIG[primaryEmotion].label} · ${EMOTION_CONFIG[secondaryEmotion].label}`;
   }
@@ -179,6 +187,28 @@ export function synthesizeLiveMultimodalSession(
   const avgConfidence = parseFloat(
     ((face.confidence + voice.confidence + text.confidence) / 3).toFixed(2)
   );
+
+  // Build normalized emotion distribution summing to 100%
+  const rawWeights: Record<EmotionType, number> = {
+    happy: 0,
+    sad: 0,
+    angry: 0,
+    fear: 0,
+    surprise: 0,
+    disgust: 0,
+    neutral: 0,
+  };
+  rawWeights[face.primaryEmotion] += face.confidence;
+  rawWeights[voice.primaryEmotion] += voice.confidence;
+  rawWeights[text.primaryEmotion] += text.confidence;
+  const weightSum = face.confidence + voice.confidence + text.confidence || 1;
+  const distribution = (Object.entries(rawWeights) as [EmotionType, number][])
+    .filter(([, val]) => val > 0)
+    .sort((a, b) => b[1] - a[1])
+    .map(([emotion, val]) => ({
+      emotion,
+      percentage: Math.round((val / weightSum) * 100),
+    }));
 
   return {
     id: `rec_live_${Date.now()}`,
@@ -191,11 +221,7 @@ export function synthesizeLiveMultimodalSession(
     compoundName,
     confidence: avgConfidence,
     transcript: transcript || 'Speech synchronized with video stream.',
-    distribution: [
-      { emotion: primaryEmotion, percentage: Math.round(face.confidence * 100) },
-      { emotion: secondaryEmotion || 'neutral', percentage: Math.round(voice.confidence * 100) },
-      { emotion: 'neutral', percentage: 10 },
-    ],
+    distribution,
     signals: {
       face,
       voice,

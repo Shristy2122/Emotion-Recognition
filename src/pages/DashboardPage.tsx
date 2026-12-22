@@ -149,7 +149,10 @@ export const DashboardPage: React.FC = () => {
               <div className="text-3xl font-mono font-bold text-[#49D6FF]">
                 82% <span className="text-xs text-[#8C9AB5] font-normal">Confidence</span>
               </div>
-              <Link to="/result">
+              <Link
+                to="/result"
+                onClick={() => analysisService.setCurrentResult(latestResult)}
+              >
                 <Button variant="outline" className="gap-2">
                   View Full Report <ArrowRight size={16} />
                 </Button>
@@ -211,7 +214,12 @@ export const DashboardPage: React.FC = () => {
             {history.slice(0, 3).map((item) => {
               const primaryConfig = EMOTION_CONFIG[item.primaryEmotion];
               return (
-                <Link key={item.id} to="/result" className="block group">
+                <Link
+                  key={item.id}
+                  to="/result"
+                  onClick={() => analysisService.setCurrentResult(item)}
+                  className="block group"
+                >
                   <GlassCard
                     hoverEffect
                     className="flex items-center justify-between p-4.5 rounded-2xl"

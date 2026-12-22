@@ -1,10 +1,10 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { Sparkles, Smile, Mic, FileText, ArrowLeft, Square, Volume2 } from 'lucide-react';
 import { PageContainer } from '../components/PageContainer';
 import { GlassCard } from '../components/GlassCard';
 import { Button } from '../components/Button';
-import { CameraPreview } from '../components/CameraPreview';
+import { CameraPreview, CameraStatus } from '../components/CameraPreview';
 import { EmotionType, ModalitySignal } from '../types/emotion';
 import { EMOTION_CONFIG } from '../utils/emotionColors';
 import {
@@ -39,35 +39,63 @@ export const CombinedAnalysisPage: React.FC = () => {
 
   const [transcript, setTranscript] = useState<string>('I am feeling really happy and positive today!');
   const [liveVolume, setLiveVolume] = useState<number>(0.15);
+  const [cameraStatus, setCameraStatus] = useState<CameraStatus>('idle');
+  const [micStatus, setMicStatus] = useState<'connecting' | 'live' | 'unavailable'>('connecting');
+  const [speechStatus, setSpeechStatus] = useState<'listening' | 'unsupported' | 'error'>('listening');
 
   const audioContextRef = useRef<AudioContext | null>(null);
   const audioStreamRef = useRef<MediaStream | null>(null);
   const recognitionRef = useRef<any>(null);
+  const navigateTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const handleCameraStatusChange = useCallback((status: CameraStatus) => {
+    setCameraStatus(status);
+  }, []);
+
+  // Cleanup pending navigation timer on unmount
+  useEffect(() => {
+    return () => {
+      if (navigateTimeoutRef.current) {
+        clearTimeout(navigateTimeoutRef.current);
+      }
+    };
+  }, []);
 
   // Timer
   useEffect(() => {
-    let interval: any;
+    let interval: ReturnType<typeof setInterval> | undefined;
     if (sessionPhase === 'recording') {
       interval = setInterval(() => {
         setSeconds((s) => s + 1);
       }, 1000);
     }
-    return () => clearInterval(interval);
+    return () => {
+      if (interval) clearInterval(interval);
+    };
   }, [sessionPhase]);
 
   // Real-time microphone audio frequency & volume meter
   useEffect(() => {
-    let animationFrameId: number;
+    let animationFrameId: number | undefined;
+    let cancelled = false;
 
-    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+    if (window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
       navigator.mediaDevices
         .getUserMedia({ audio: true })
         .then((stream) => {
+          if (cancelled) {
+            stream.getTracks().forEach((t) => t.stop());
+            return;
+          }
           audioStreamRef.current = stream;
+          setMicStatus('live');
           const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
           if (AudioContextClass) {
             const audioCtx = new AudioContextClass();
             audioContextRef.current = audioCtx;
+            if (audioCtx.state === 'suspended') {
+              audioCtx.resume().catch(() => {});
+            }
             const analyser = audioCtx.createAnalyser();
             analyser.fftSize = 256;
             const source = audioCtx.createMediaStreamSource(stream);
@@ -76,6 +104,7 @@ export const CombinedAnalysisPage: React.FC = () => {
             const dataArray = new Uint8Array(analyser.frequencyBinCount);
 
             const checkAudio = () => {
+              if (cancelled) return;
               analyser.getByteFrequencyData(dataArray);
               let sum = 0;
               let peakIndex = 0;
@@ -107,8 +136,12 @@ export const CombinedAnalysisPage: React.FC = () => {
           }
         })
         .catch((err) => {
+          if (cancelled) return;
           console.warn('Microphone access denied or unavailable:', err);
+          setMicStatus('unavailable');
         });
+    } else {
+      setMicStatus('unavailable');
     }
 
     // Real-time Speech-to-Text via Web Speech API
@@ -134,22 +167,31 @@ export const CombinedAnalysisPage: React.FC = () => {
 
         recognition.onerror = (e: any) => {
           console.warn('Speech recognition status:', e);
+          if (!cancelled && (e?.error === 'not-allowed' || e?.error === 'service-not-allowed' || e?.error === 'audio-capture')) {
+            setSpeechStatus('error');
+          }
         };
 
         recognition.start();
         recognitionRef.current = recognition;
       } catch (err) {
         console.warn('Speech recognition not started:', err);
+        setSpeechStatus('error');
       }
+    } else {
+      setSpeechStatus('unsupported');
     }
 
     return () => {
-      if (animationFrameId) cancelAnimationFrame(animationFrameId);
+      cancelled = true;
+      if (animationFrameId !== undefined) cancelAnimationFrame(animationFrameId);
       if (audioStreamRef.current) {
         audioStreamRef.current.getTracks().forEach((t) => t.stop());
+        audioStreamRef.current = null;
       }
       if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
-        audioContextRef.current.close();
+        audioContextRef.current.close().catch(() => {});
+        audioContextRef.current = null;
       }
       if (recognitionRef.current) {
         try {
@@ -157,6 +199,7 @@ export const CombinedAnalysisPage: React.FC = () => {
         } catch {
           // ignore
         }
+        recognitionRef.current = null;
       }
     };
   }, []);
@@ -197,7 +240,10 @@ export const CombinedAnalysisPage: React.FC = () => {
     analysisService.setCurrentResult(synthesizedResult);
     analysisService.saveResult(synthesizedResult);
 
-    setTimeout(() => {
+    if (navigateTimeoutRef.current) {
+      clearTimeout(navigateTimeoutRef.current);
+    }
+    navigateTimeoutRef.current = setTimeout(() => {
       navigate('/result');
     }, 1200);
   };
@@ -254,7 +300,12 @@ export const CombinedAnalysisPage: React.FC = () => {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left Column: Live Camera + Live Transcript */}
           <div className="lg:col-span-7 space-y-4">
-            <CameraPreview isActive={true} isFaceDetected={true} className="shadow-2xl" />
+            <CameraPreview
+              isActive={true}
+              isFaceDetected={cameraStatus === 'active'}
+              onStatusChange={handleCameraStatusChange}
+              className="shadow-2xl"
+            />
 
             {/* Quick Face Expression Override/Calibration Buttons */}
             <div className="p-3 rounded-2xl bg-white/[0.02] border border-white/5 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -282,26 +333,42 @@ export const CombinedAnalysisPage: React.FC = () => {
                 <span className="text-[#8C9AB5] flex items-center gap-1.5 font-mono">
                   <Smile size={14} className="text-[#FCD34D]" /> Face
                 </span>
-                <span className="text-[#4ADE80] font-mono text-[11px]">Streaming ✓</span>
+                {cameraStatus === 'active' ? (
+                  <span className="text-[#4ADE80] font-mono text-[11px]">Streaming ✓</span>
+                ) : cameraStatus === 'loading' ? (
+                  <span className="text-[#FCD34D] font-mono text-[11px]">Connecting...</span>
+                ) : (
+                  <span className="text-[#F87171] font-mono text-[11px]">Unavailable</span>
+                )}
               </div>
 
               <div className="p-3 rounded-2xl bg-white/[0.03] border border-white/[0.07] flex items-center justify-between text-xs">
                 <span className="text-[#8C9AB5] flex items-center gap-1.5 font-mono">
                   <Mic size={14} className="text-[#60A5FA]" /> Voice
                 </span>
-                <span className="text-[#4ADE80] font-mono text-[11px] flex items-center gap-1">
-                  <Volume2 size={12} className={liveVolume > 0.05 ? 'animate-pulse text-[#49D6FF]' : ''} />
-                  Mic Live
-                </span>
+                {micStatus === 'live' ? (
+                  <span className="text-[#4ADE80] font-mono text-[11px] flex items-center gap-1">
+                    <Volume2 size={12} className={liveVolume > 0.05 ? 'animate-pulse text-[#49D6FF]' : ''} />
+                    Mic Live
+                  </span>
+                ) : micStatus === 'connecting' ? (
+                  <span className="text-[#FCD34D] font-mono text-[11px]">Connecting...</span>
+                ) : (
+                  <span className="text-[#F87171] font-mono text-[11px]">Unavailable</span>
+                )}
               </div>
 
               <div className="p-3 rounded-2xl bg-white/[0.03] border border-white/[0.07] flex items-center justify-between text-xs">
                 <span className="text-[#8C9AB5] flex items-center gap-1.5 font-mono">
                   <FileText size={14} className="text-[#4ADE80]" /> Text
                 </span>
-                <span className="text-[#49D6FF] font-mono text-[11px] animate-pulse">
-                  Listening...
-                </span>
+                {speechStatus === 'listening' ? (
+                  <span className="text-[#49D6FF] font-mono text-[11px] animate-pulse">
+                    Listening...
+                  </span>
+                ) : (
+                  <span className="text-[#8C9AB5] font-mono text-[11px]">Type Mode</span>
+                )}
               </div>
             </div>
 

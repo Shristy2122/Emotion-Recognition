@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { Mic, ArrowLeft, RefreshCw, Upload, Square } from 'lucide-react';
 import { PageContainer } from '../components/PageContainer';
@@ -10,16 +10,30 @@ export const VoiceAnalysisPage: React.FC = () => {
   const [isRecording, setIsRecording] = useState(false);
   const [duration, setDuration] = useState(0);
   const [analyzed, setAnalyzed] = useState(false);
+  const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
+  const audioInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    let timer: any;
+    let timer: ReturnType<typeof setInterval> | undefined;
     if (isRecording) {
       timer = setInterval(() => {
         setDuration((prev) => prev + 1);
       }, 1000);
     }
-    return () => clearInterval(timer);
+    return () => {
+      if (timer) clearInterval(timer);
+    };
   }, [isRecording]);
+
+  const handleAudioUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      setUploadedFileName(file.name);
+      setIsRecording(false);
+      setAnalyzed(true);
+    }
+    e.target.value = '';
+  };
 
   const handleToggleRecord = () => {
     if (!isRecording) {
@@ -36,6 +50,7 @@ export const VoiceAnalysisPage: React.FC = () => {
     setAnalyzed(false);
     setIsRecording(false);
     setDuration(0);
+    setUploadedFileName(null);
   };
 
   const formatDuration = (secs: number) => {
@@ -52,6 +67,13 @@ export const VoiceAnalysisPage: React.FC = () => {
       maxWidth="max-w-4xl"
     >
       <div className="space-y-6">
+        <input
+          type="file"
+          ref={audioInputRef}
+          accept="audio/*"
+          onChange={handleAudioUpload}
+          className="hidden"
+        />
         {!analyzed ? (
           <GlassCard className="text-center py-16 space-y-6">
             <div className="relative mx-auto w-24 h-24 rounded-3xl bg-white/[0.04] border border-white/10 flex items-center justify-center">
@@ -97,7 +119,12 @@ export const VoiceAnalysisPage: React.FC = () => {
                   </>
                 )}
               </Button>
-              <Button variant="ghost" size="lg" className="gap-2">
+              <Button
+                variant="ghost"
+                size="lg"
+                className="gap-2"
+                onClick={() => audioInputRef.current?.click()}
+              >
                 <Upload size={16} /> Upload Audio
               </Button>
             </div>
@@ -110,6 +137,11 @@ export const VoiceAnalysisPage: React.FC = () => {
               <span className="text-xs font-mono uppercase tracking-widest text-[#8C9AB5]">
                 Detected Vocal Emotion
               </span>
+              {uploadedFileName && (
+                <p className="text-xs font-mono text-[#49D6FF]">
+                  Source: {uploadedFileName}
+                </p>
+              )}
               <div className="text-6xl">😊</div>
               <h2 className="text-3xl font-extrabold text-[#F4F7FF]">Happy</h2>
               <div className="inline-block px-4 py-1.5 rounded-full bg-[#FCD34D]/15 border border-[#FCD34D]/30 font-mono text-sm text-[#FCD34D] font-semibold">

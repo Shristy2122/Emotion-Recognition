@@ -244,6 +244,8 @@ export const analysisService = {
 
   // Get current flagship result
   getLatestCombinedResult(): DetailedAnalysisResult {
-    return SEED_COMBINED_RESULT;
+    const history = this.getHistory();
+    const latestCombined = history.find((item) => item.modality === 'combined');
+    return latestCombined || SEED_COMBINED_RESULT;
   },
 };

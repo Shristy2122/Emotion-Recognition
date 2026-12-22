@@ -67,6 +67,14 @@ export function evaluateSignalAlignment(
     };
   }
 
+  if (face.primaryEmotion === voice.primaryEmotion && text.primaryEmotion !== face.primaryEmotion) {
+    return {
+      type: 'conflict',
+      headline: 'Your signals tell different stories.',
+      description: `Facial expression and voice suggest ${faceLabel.toLowerCase()}, while your words carry a more ${textLabel.toLowerCase()} tone.`,
+    };
+  }
+
   return {
     type: 'mixed',
     headline: 'Multifaceted emotional signals.',
@@ -91,6 +99,19 @@ export function generateExplainableInsight(
   const voiceConfig = EMOTION_CONFIG[voice.primaryEmotion];
   const textConfig = EMOTION_CONFIG[text.primaryEmotion];
 
+  let aiSynthesis: string;
+  if (face.primaryEmotion === voice.primaryEmotion && voice.primaryEmotion === text.primaryEmotion) {
+    aiSynthesis = `All three sensory modalities independently confirm ${faceConfig.label.toLowerCase()}. Confidence is heightened due to full cross-signal agreement.`;
+  } else if (face.primaryEmotion === text.primaryEmotion) {
+    aiSynthesis = `Your facial expression and words suggest ${faceConfig.label.toLowerCase()}, while your voice carries a more ${voiceConfig.label.toLowerCase()} emotional tone. Together, these signals suggest a mixed or compound emotional state.`;
+  } else if (voice.primaryEmotion === text.primaryEmotion) {
+    aiSynthesis = `Your voice and words suggest ${voiceConfig.label.toLowerCase()}, while your facial expression carries a more ${faceConfig.label.toLowerCase()} cue. Together, these signals suggest a mixed or compound emotional state.`;
+  } else if (face.primaryEmotion === voice.primaryEmotion) {
+    aiSynthesis = `Your facial expression and voice suggest ${faceConfig.label.toLowerCase()}, while your words carry a more ${textConfig.label.toLowerCase()} tone. Together, these signals suggest a mixed or compound emotional state.`;
+  } else {
+    aiSynthesis = `Each signal points differently — face (${faceConfig.label.toLowerCase()}), voice (${voiceConfig.label.toLowerCase()}), and text (${textConfig.label.toLowerCase()}). Emotia interprets this as a multifaceted emotional state.`;
+  }
+
   return {
     faceCue:
       face.explanationCue ||
@@ -103,9 +124,6 @@ export function generateExplainableInsight(
     textCue:
       text.explanationCue ||
       `The words spoken contain distinct ${textConfig.label.toLowerCase()}-related semantic markers.`,
-    aiSynthesis:
-      face.primaryEmotion === voice.primaryEmotion && voice.primaryEmotion === text.primaryEmotion
-        ? `All three sensory modalities independently confirm ${faceConfig.label.toLowerCase()}. Confidence is heightened due to full cross-signal agreement.`
-        : `Your facial expression and words suggest ${faceConfig.label.toLowerCase()}, while your voice carries a more ${voiceConfig.label.toLowerCase()} emotional tone. Together, these signals suggest a mixed or compound emotional state.`,
+    aiSynthesis,
   };
 }

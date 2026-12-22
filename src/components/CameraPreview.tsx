@@ -1,5 +1,7 @@
-import React, { useRef, useEffect, useState } from 'react';
-import { Camera, CameraOff, CheckCircle2, AlertCircle, Image as ImageIcon } from 'lucide-react';
+import React, { useRef, useEffect, useState, useCallback } from 'react';
+import { Camera, CameraOff, CheckCircle2, AlertCircle, Image as ImageIcon, RefreshCw } from 'lucide-react';
+
+export type CameraStatus = 'idle' | 'loading' | 'active' | 'error';
 
 interface CameraPreviewProps {
   isActive?: boolean;
@@ -7,71 +9,218 @@ interface CameraPreviewProps {
   uploadedImageSrc?: string | null;
   className?: string;
   onClearImage?: () => void;
+  onStatusChange?: (status: CameraStatus, errorMessage?: string | null) => void;
+}
+
+function getCameraErrorMessage(err: unknown): { title: string; detail: string } {
+  if (!window.isSecureContext) {
+    return {
+      title: 'Secure Context Required (HTTPS)',
+      detail: 'Browsers only allow camera access on HTTPS or localhost. Open this app via http://localhost or https://.',
+    };
+  }
+
+  if (err instanceof DOMException || (typeof err === 'object' && err !== null && 'name' in err)) {
+    const name = (err as { name: string }).name;
+    switch (name) {
+      case 'NotAllowedError':
+      case 'PermissionDeniedError':
+        return {
+          title: 'Camera Permission Denied',
+          detail: 'Click the camera/lock icon in your browser address bar, allow camera access, and click Retry.',
+        };
+      case 'NotFoundError':
+      case 'DevicesNotFoundError':
+        return {
+          title: 'No Camera Found',
+          detail: 'No webcam device was detected. Connect a camera or use the Upload Image option below.',
+        };
+      case 'NotReadableError':
+      case 'TrackStartError':
+        return {
+          title: 'Camera Is Already In Use',
+          detail: 'Close other apps or browser tabs using your webcam (e.g., Zoom, Teams, Meet) and click Retry.',
+        };
+      case 'OverconstrainedError':
+      case 'ConstraintNotSatisfiedError':
+        return {
+          title: 'Camera Settings Unsupported',
+          detail: 'Your camera does not support the requested resolution. Click Retry to try default settings.',
+        };
+      case 'SecurityError':
+        return {
+          title: 'Camera Blocked by Security Policy',
+          detail: 'Camera access is blocked by your browser or site security settings.',
+        };
+      default:
+        return {
+          title: 'Unable to Access Camera',
+          detail: `Camera error (${name}). Please check your permissions and try again.`,
+        };
+    }
+  }
+
+  return {
+    title: 'Unable to Access Camera',
+    detail: 'Allow browser camera permission or use the "Upload Image" option below.',
+  };
+}
+
+function stopMediaStream(mediaStream: MediaStream | null): void {
+  if (!mediaStream) return;
+  mediaStream.getTracks().forEach((track) => {
+    try {
+      track.stop();
+    } catch {
+      // ignore
+    }
+  });
 }
 
 export const CameraPreview: React.FC<CameraPreviewProps> = ({
   isActive = true,
+  isFaceDetected = true,
   uploadedImageSrc = null,
   className = '',
   onClearImage,
+  onStatusChange,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const [hasPermission, setHasPermission] = useState<boolean | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+
   const [stream, setStream] = useState<MediaStream | null>(null);
+  const [status, setStatus] = useState<CameraStatus>('idle');
+  const [errorInfo, setErrorInfo] = useState<{ title: string; detail: string } | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
 
+  // Notify parent of camera status changes
   useEffect(() => {
-    // If an image is uploaded, stop any active camera stream
-    if (uploadedImageSrc) {
-      if (stream) {
-        stream.getTracks().forEach((track) => track.stop());
-        setStream(null);
+    if (onStatusChange) {
+      onStatusChange(status, errorInfo?.detail ?? null);
+    }
+  }, [status, errorInfo, onStatusChange]);
+
+  // Acquire / release camera stream safely (handles StrictMode double-mount & unmounts)
+  useEffect(() => {
+    let cancelled = false;
+
+    const cleanupCurrent = () => {
+      stopMediaStream(streamRef.current);
+      streamRef.current = null;
+      if (videoRef.current) {
+        videoRef.current.srcObject = null;
       }
+    };
+
+    if (uploadedImageSrc || !isActive) {
+      cleanupCurrent();
+      setStream(null);
+      setErrorInfo(null);
+      setStatus('idle');
       return;
     }
 
-    // If camera is explicitly paused/turned off
-    if (!isActive) {
-      if (stream) {
-        stream.getTracks().forEach((track) => track.stop());
-        setStream(null);
-      }
+    if (!window.isSecureContext) {
+      cleanupCurrent();
+      setStream(null);
+      setErrorInfo({
+        title: 'Secure Context Required (HTTPS)',
+        detail: 'Browsers only allow camera access on HTTPS or localhost. Open this app via http://localhost or https://.',
+      });
+      setStatus('error');
       return;
     }
 
-    let localStream: MediaStream | null = null;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      cleanupCurrent();
+      setStream(null);
+      setErrorInfo({
+        title: 'Camera API Unavailable',
+        detail: 'Your browser does not support webcam access here. Try Chrome, Edge, or Firefox, or upload an image.',
+      });
+      setStatus('error');
+      return;
+    }
 
-    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-      navigator.mediaDevices
-        .getUserMedia({
+    setStatus('loading');
+    setErrorInfo(null);
+
+    const requestStream = async (): Promise<MediaStream> => {
+      try {
+        return await navigator.mediaDevices.getUserMedia({
           video: {
             width: { ideal: 1280 },
             height: { ideal: 720 },
             facingMode: 'user',
           },
-        })
-        .then((mediaStream) => {
-          localStream = mediaStream;
-          setStream(mediaStream);
-          setHasPermission(true);
-          if (videoRef.current) {
-            videoRef.current.srcObject = mediaStream;
-            videoRef.current.play().catch(() => {});
-          }
-        })
-        .catch((err) => {
-          console.warn('Webcam access was denied or not found:', err);
-          setHasPermission(false);
+          audio: false,
         });
-    } else {
-      setHasPermission(false);
-    }
-
-    return () => {
-      if (localStream) {
-        localStream.getTracks().forEach((track) => track.stop());
+      } catch (err) {
+        const name =
+          typeof err === 'object' && err !== null && 'name' in err
+            ? (err as { name: string }).name
+            : '';
+        // Fall back to default video constraints if ideal resolution/facingMode is unsupported
+        if (name === 'OverconstrainedError' || name === 'ConstraintNotSatisfiedError' || name === 'NotFoundError' || name === 'TypeError') {
+          return navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        }
+        throw err;
       }
     };
-  }, [isActive, uploadedImageSrc]);
+
+    requestStream()
+      .then((mediaStream) => {
+        if (cancelled) {
+          stopMediaStream(mediaStream);
+          return;
+        }
+        cleanupCurrent();
+        streamRef.current = mediaStream;
+        setStream(mediaStream);
+        setStatus('active');
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        console.warn('Webcam access failed:', err);
+        cleanupCurrent();
+        setStream(null);
+        setErrorInfo(getCameraErrorMessage(err));
+        setStatus('error');
+      });
+
+    return () => {
+      cancelled = true;
+      cleanupCurrent();
+    };
+  }, [isActive, uploadedImageSrc, retryCount]);
+
+  // Attach MediaStream to <video> AFTER the <video> element is mounted in the DOM
+  useEffect(() => {
+    const videoEl = videoRef.current;
+    if (!videoEl || !stream) return;
+
+    if (videoEl.srcObject !== stream) {
+      videoEl.srcObject = stream;
+    }
+
+    const playVideo = () => {
+      videoEl.play().catch((err) => {
+        console.warn('Video playback could not start automatically:', err);
+      });
+    };
+
+    // Attempt immediate play (for already-ready streams) and also listen for metadata
+    playVideo();
+    videoEl.addEventListener('loadedmetadata', playVideo);
+
+    return () => {
+      videoEl.removeEventListener('loadedmetadata', playVideo);
+    };
+  }, [stream, status]);
+
+  const handleRetry = useCallback(() => {
+    setRetryCount((c) => c + 1);
+  }, []);
 
   return (
     <div
@@ -79,7 +228,7 @@ export const CameraPreview: React.FC<CameraPreviewProps> = ({
     >
       {/* 1. Mode: Uploaded Image Preview */}
       {uploadedImageSrc ? (
-        <div className="relative w-full h-full flex items-center justify-center bg-black/60">
+        <div className="absolute inset-0 w-full h-full flex items-center justify-center bg-black/60">
           <img
             src={uploadedImageSrc}
             alt="Uploaded face sample"
@@ -113,15 +262,15 @@ export const CameraPreview: React.FC<CameraPreviewProps> = ({
             </button>
           )}
         </div>
-      ) : isActive && hasPermission ? (
+      ) : isActive && status === 'active' && stream ? (
         /* 2. Mode: Live Real Webcam Stream */
-        <div className="relative w-full h-full">
+        <div className="absolute inset-0 w-full h-full">
           <video
             ref={videoRef}
             autoPlay
             playsInline
             muted
-            className="w-full h-full object-cover -scale-x-100"
+            className="block w-full h-full object-cover -scale-x-100 bg-black"
           />
 
           {/* Aesthetic Face Mesh Scanning Overlay */}
@@ -145,32 +294,64 @@ export const CameraPreview: React.FC<CameraPreviewProps> = ({
           <div className="absolute top-4 left-1/2 -translate-x-1/2 flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#060B18]/80 border border-white/10 backdrop-blur-md text-[11px] font-mono">
             <Camera size={13} className="text-[#49D6FF]" />
             <span className="text-[#F4F7FF]">Live Camera Feed</span>
-            <span className="flex items-center gap-1 text-[#4ADE80]">
-              <CheckCircle2 size={12} /> Face detected ✓
-            </span>
+            {isFaceDetected ? (
+              <span className="flex items-center gap-1 text-[#4ADE80]">
+                <CheckCircle2 size={12} /> Ready ✓
+              </span>
+            ) : (
+              <span className="flex items-center gap-1 text-[#FCD34D]">
+                <AlertCircle size={12} /> Align face
+              </span>
+            )}
           </div>
         </div>
       ) : (
-        /* 3. Mode: Camera Paused / Simulation Fallback */
-        <div className="relative flex flex-col items-center justify-center p-8 space-y-4 text-center">
+        /* 3. Mode: Camera Loading / Paused / Error Fallback */
+        <div className="relative flex flex-col items-center justify-center p-8 space-y-4 text-center w-full h-full">
           <div className="w-16 h-16 rounded-2xl bg-white/[0.04] border border-white/10 flex items-center justify-center text-[#8C9AB5]">
-            <CameraOff size={28} />
+            {status === 'loading' ? (
+              <RefreshCw size={26} className="animate-spin text-[#49D6FF]" />
+            ) : (
+              <CameraOff size={28} />
+            )}
           </div>
           <div className="space-y-1">
             <h4 className="text-sm font-semibold text-[#F4F7FF]">
-              {isActive === false ? 'Camera is Paused' : 'Webcam Permission Standby'}
+              {!isActive
+                ? 'Camera is Paused'
+                : status === 'loading'
+                ? 'Requesting Camera Access...'
+                : errorInfo?.title || 'Webcam Permission Standby'}
             </h4>
             <p className="text-xs text-[#8C9AB5] max-w-sm">
-              {isActive === false
+              {!isActive
                 ? 'Click "Start Camera" to re-activate your live webcam feed.'
-                : 'Allow browser camera permission or use the "Upload Image" option below.'}
+                : status === 'loading'
+                ? 'Please click "Allow" when your browser asks for webcam permission.'
+                : errorInfo?.detail || 'Allow browser camera permission or use the "Upload Image" option below.'}
             </p>
           </div>
+
+          {isActive && status === 'error' && (
+            <button
+              type="button"
+              onClick={handleRetry}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#4F8CFF]/20 hover:bg-[#4F8CFF]/30 border border-[#49D6FF]/40 text-xs font-medium text-[#F4F7FF] transition cursor-pointer"
+            >
+              <RefreshCw size={14} /> Retry Camera
+            </button>
+          )}
 
           {/* Top Status */}
           <div className="absolute top-4 left-1/2 -translate-x-1/2 flex items-center gap-2 px-3 py-1 rounded-full bg-[#060B18]/80 border border-white/10 backdrop-blur-md text-[11px] font-mono">
             <AlertCircle size={13} className="text-[#FCD34D]" />
-            <span className="text-[#8C9AB5]">Camera Inactive</span>
+            <span className="text-[#8C9AB5]">
+              {!isActive
+                ? 'Camera Paused'
+                : status === 'loading'
+                ? 'Connecting...'
+                : 'Camera Inactive'}
+            </span>
           </div>
         </div>
       )}

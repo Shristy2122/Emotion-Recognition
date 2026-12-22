@@ -231,15 +231,16 @@ export const VoiceAnalysisPage: React.FC = () => {
     setIsConnecting(true);
 
     // Create & resume AudioContext synchronously inside user click gesture
-    let audioCtx: AudioContext | null = null;
+    let preCtx: AudioContext | null = null;
     try {
-      audioCtx = new AudioContextClass();
-      audioCtxRef.current = audioCtx;
-      if (audioCtx.state === 'suspended') {
-        audioCtx.resume().catch(() => {});
+      const created = new AudioContextClass();
+      preCtx = created;
+      audioCtxRef.current = created;
+      if (created.state === 'suspended') {
+        created.resume().catch(() => {});
       }
     } catch {
-      audioCtx = null;
+      preCtx = null;
     }
 
     try {
@@ -247,23 +248,22 @@ export const VoiceAnalysisPage: React.FC = () => {
 
       if (!sessionActiveRef.current) {
         stream.getTracks().forEach((t) => t.stop());
-        if (audioCtx && audioCtx.state !== 'closed') {
-          audioCtx.close().catch(() => {});
+        if (preCtx && preCtx.state !== 'closed') {
+          preCtx.close().catch(() => {});
         }
         return;
       }
 
-      if (!audioCtx || audioCtx.state === 'closed') {
-        audioCtx = new AudioContextClass();
-        audioCtxRef.current = audioCtx;
-      }
-      if (audioCtx.state === 'suspended') {
-        await audioCtx.resume().catch(() => {});
+      const activeCtx: AudioContext =
+        preCtx && preCtx.state !== 'closed' ? preCtx : new AudioContextClass();
+      audioCtxRef.current = activeCtx;
+      if (activeCtx.state === 'suspended') {
+        await activeCtx.resume().catch(() => {});
       }
 
-      const analyser = audioCtx.createAnalyser();
+      const analyser = activeCtx.createAnalyser();
       analyser.fftSize = 2048;
-      const source = audioCtx.createMediaStreamSource(stream);
+      const source = activeCtx.createMediaStreamSource(stream);
       source.connect(analyser);
 
       const timeData = new Float32Array(analyser.fftSize);
@@ -277,10 +277,10 @@ export const VoiceAnalysisPage: React.FC = () => {
 
       // Reliable interval sampling (~12.5 Hz) even if animation frames throttle
       sampleTimerRef.current = setInterval(() => {
-        if (!sessionActiveRef.current || !audioCtx || audioCtx.state === 'closed') return;
+        if (!sessionActiveRef.current || activeCtx.state === 'closed') return;
         analyser.getFloatTimeDomainData(timeData);
         const volume = computeRmsVolume(timeData);
-        const pitchHz = volume >= 0.005 ? estimatePitchHz(timeData, audioCtx.sampleRate) : 0;
+        const pitchHz = volume >= 0.005 ? estimatePitchHz(timeData, activeCtx.sampleRate) : 0;
 
         setLiveLevel(Math.min(1, volume * 8));
         if (pitchHz > 0) {

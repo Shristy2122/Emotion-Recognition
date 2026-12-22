@@ -264,8 +264,9 @@ export const CombinedAnalysisPage: React.FC = () => {
             const timeData = new Float32Array(analyser.fftSize);
 
             sampleIntervalId = setInterval(() => {
-              if (cancelled || audioCtx.state === 'closed') return;
-              if (audioCtx.state === 'suspended') {
+              const ctxState: AudioContextState = audioCtx.state;
+              if (cancelled || ctxState === 'closed') return;
+              if (ctxState === 'suspended') {
                 audioCtx.resume().catch(() => {});
               }
               analyser.getFloatTimeDomainData(timeData);
